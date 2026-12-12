@@ -14,7 +14,13 @@ use state::AppState;
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
+/// Runs on a worker thread: building a window on the main thread can deadlock on Windows.
 fn handle_action(app: &AppHandle, action: Action) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { run_action(&app, action) });
+}
+
+fn run_action(app: &AppHandle, action: Action) {
     let r = match action {
         Action::NewNote(target) => ui::new_note(app, target),
         // Started by Windows at sign-in: stay quietly in the tray.

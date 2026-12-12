@@ -55,8 +55,10 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> AppResult<Settings> {
     apply_autostart(&app, enabled)
 }
 
+// Commands that create windows must be async: a sync command runs on the
+// main thread, and building a webview there deadlocks on Windows.
 #[tauri::command]
-pub fn new_note(app: AppHandle, folder: Option<String>) -> AppResult<()> {
+pub async fn new_note(app: AppHandle, folder: Option<String>) -> AppResult<()> {
     let target = match folder {
         Some(p) if !p.trim().is_empty() => NoteTarget::Folder(p),
         _ => NoteTarget::Desktop,
@@ -65,7 +67,7 @@ pub fn new_note(app: AppHandle, folder: Option<String>) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn open_about(app: AppHandle) -> AppResult<()> {
+pub async fn open_about(app: AppHandle) -> AppResult<()> {
     ui::show_about(&app)
 }
 

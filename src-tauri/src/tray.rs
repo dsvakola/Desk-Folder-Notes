@@ -60,9 +60,25 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             let r = match event.id.as_ref() {
-                "new" => ui::new_note(app, NoteTarget::Desktop),
+                "new" => {
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = ui::new_note(&a, NoteTarget::Desktop) {
+                            eprintln!("Tray action failed: {e}");
+                        }
+                    });
+                    Ok(())
+                }
                 "list" => ui::show_main(app),
-                "about" => ui::show_about(app),
+                "about" => {
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = ui::show_about(&a) {
+                            eprintln!("Tray action failed: {e}");
+                        }
+                    });
+                    Ok(())
+                }
                 "autostart" => {
                     let on = !app.state::<AppState>().settings().autostart_enabled;
                     commands::apply_autostart(app, on).map(|_| ())
