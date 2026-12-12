@@ -95,7 +95,11 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .about-ok { min-width: 88px; justify-content: center; margin-top: auto; }
 
 /* Note window (frameless): dark top bar + body in the note colour */
-.note { --note-body: #fff7d1; --note-bar-c: #f5e27a; --note-ink: #1b1b1b; --bar-ink: #2b2b2b; background: var(--note-body); color: var(--note-ink); position: relative; }
+.note { --note-body: #fff7d1; --note-bar-c: #f5e27a; --note-ink: #1b1b1b; --bar-ink: #2b2b2b; background: transparent; color: var(--note-ink); padding: 6px; }
+:root:has(.note) { background: transparent; }
+.shell { flex: 1; min-height: 0; position: relative; display: flex; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.38)); }
+.paper { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: 8px; background: var(--note-body); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%); }
+.fold { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; clip-path: polygon(0 0, 100% 0, 0 100%); background: linear-gradient(135deg, var(--note-bar-c), var(--note-body)); border-top-left-radius: 3px; pointer-events: none; }
 .note-bar { flex: none; display: flex; align-items: center; height: 34px; padding: 0 4px; background: var(--note-bar-c); color: var(--bar-ink); }
 .bar-spacer { flex: 1; align-self: stretch; }
 .bar-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
@@ -105,7 +109,6 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .unfocused .bar-btn { visibility: hidden; }
 .note-text { flex: 1; width: 100%; resize: none; border: 0; outline: none; padding: 10px 14px; background: transparent; color: inherit; font: inherit; font-size: 15px; line-height: 1.45; user-select: text; }
 .note-text::placeholder { color: inherit; opacity: 0.55; }
-.note-where { padding: 3px 12px; font-size: 12px; background: var(--note-bar-c); color: var(--bar-ink); opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .note-menu { position: absolute; top: 0; left: 0; right: 0; z-index: 10; background: #fff; color: #1b1b1b; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); }
 .note-menu[hidden] { display: none; }

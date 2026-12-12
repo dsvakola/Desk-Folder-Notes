@@ -8,6 +8,8 @@
     <script type="module" src="/src/note.ts"></script>
   </head>
   <body class="note">
+    <div class="shell">
+    <div class="paper">
     <header class="note-bar" id="bar" data-tauri-drag-region>
       <button class="bar-btn" id="btn-add" title="New note" aria-label="New note">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11" /></svg>
@@ -35,6 +37,8 @@
     </div>
 
     <textarea id="text" class="note-text" placeholder="Take a note…" spellcheck="true"></textarea>
-    <footer class="note-where" id="where"></footer>
+    </div>
+    <div class="fold" aria-hidden="true"></div>
+    </div>
   </body>
 </html>

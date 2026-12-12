@@ -58,8 +58,6 @@ function toggleMenu(open: boolean): void {
 
 buildSwatches();
 applyColour(0);
-$("where").textContent = kind === "folder" ? `Folder: ${path}` : "Desktop note";
-$("where").title = $("where").textContent ?? "";
 document.title = kind === "folder" ? `Memory Note – ${path.split("\\").pop() || path}` : "Memory Note";
 
 $("btn-add").addEventListener("click", () => void api.newNote(kind === "folder" ? path : undefined));
