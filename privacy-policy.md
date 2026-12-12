@@ -11,7 +11,7 @@ Memory Notes works completely offline. It does not collect, send or share any da
 ## What the app stores, and where
 
 - **Your notes and their positions** are saved only on your own computer, in your
-  Windows user profile (`%APPDATA%\com.vidyasagaracademy.memory_notes`).
+  Windows user profile (`%APPDATA%\com.vidyasagaracademy.memory-notes`).
 - **Settings** (start with Windows, right-click menu) are saved in the same folder.
 - **Right-click menu entries** and the **start with Windows** entry are written to your
   own part of the Windows registry (HKEY_CURRENT_USER). The uninstaller removes them.
