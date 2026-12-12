@@ -37,7 +37,9 @@ if not defined SETUP (
   goto :fail
 )
 copy /y "!SETUP!" "Release\%APP%_!VER!_Setup.exe" >nul || goto :fail
-copy /y "src-tauri\target\release\%APP%.exe" "Release\%APP%_!VER!_Portable.exe" >nul || goto :fail
+set "EXE=src-tauri\target\release\%APP%.exe"
+if not exist "!EXE!" set "EXE=src-tauri\target\release\memory-notes.exe"
+copy /y "!EXE!" "Release\%APP%_!VER!_Portable.exe" >nul || goto :fail
 
 echo.
 echo Done. Output:
