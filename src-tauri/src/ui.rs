@@ -56,6 +56,8 @@ pub fn new_note(app: &AppHandle, target: NoteTarget) -> AppResult<()> {
     let url = format!("note.html?kind={kind}&path={}", encode(&path));
     WebviewWindowBuilder::new(app, format!("note-{n}"), WebviewUrl::App(url.into()))
         .title("Memory Note")
+        .decorations(false)
+        .shadow(true)
         .inner_size(320.0, 320.0)
         .min_inner_size(220.0, 180.0)
         .skip_taskbar(true)
