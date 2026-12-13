@@ -1,5 +1,6 @@
 // Memory Note window: frameless note with a dark top bar (+, ellipsis, X), colour menu,
 // formatted text, and automatic saving of text, colour, size and position.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import * as api from "./api";
 import { COLOURS, colourAt } from "./colours";
@@ -128,6 +129,14 @@ async function editorMenu(e: MouseEvent): Promise<void> {
   await m.popup();
 }
 editor.addEventListener("contextmenu", (e) => void editorMenu(e));
+
+// ---- resizing (the window has no frame, so the edges are handled here) ----------
+document.querySelectorAll<HTMLElement>(".grip").forEach((g) => {
+  g.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    void getCurrentWindow().startResizeDragging(g.dataset.dir as Parameters<ReturnType<typeof getCurrentWindow>["startResizeDragging"]>[0]);
+  });
+});
 
 // ---- bar and menu ------------------------------------------------------------
 $("btn-add").addEventListener("click", () => void api.newNote(kind === "folder" ? path : undefined, id));

@@ -117,7 +117,8 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .about-ok { min-width: 88px; justify-content: center; margin-top: auto; }
 
 /* Note window (frameless): dark top bar + body in the note colour */
-.note { --note-body: #fff7d1; --note-bar-c: #f5e27a; --note-ink: #1b1b1b; --bar-ink: #2b2b2b; background: transparent; color: var(--note-ink); padding: 6px; }
+:root { --note-body: #fff4c4; --note-bar-c: #f9e98a; --note-ink: #1b1b1b; --bar-ink: #2b2b2b; }
+.note { background: transparent; color: var(--note-ink); padding: 6px; }
 :root:has(.note) { background: transparent; }
 .shell { flex: 1; min-height: 0; position: relative; display: flex; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.38)); }
 .paper { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: 8px; background: var(--note-body); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%); }
@@ -150,3 +151,14 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .menu-confirm { display: flex; align-items: center; gap: 4px; border-top: 1px solid #e6e6e6; padding-left: 14px; }
 .menu-confirm[hidden] { display: none; }
 .menu-confirm span { flex: 1; }
+
+/* Invisible grips along the note's edges for resizing */
+.grip { position: fixed; z-index: 20; }
+.grip.n { top: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.grip.s { bottom: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.grip.w { left: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.grip.e { right: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.grip.nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.grip.se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.grip.ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.grip.sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }

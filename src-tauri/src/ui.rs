@@ -257,8 +257,8 @@ pub fn record_geometry(app: &AppHandle, label: &str) {
         if let Some(n) = s.get_mut(id) {
             n.x = pos.x;
             n.y = pos.y;
-            n.width = f64::from(size.width) / scale;
-            n.height = f64::from(size.height) / scale;
+            n.width = (f64::from(size.width) / scale).round();
+            n.height = (f64::from(size.height) / scale).round();
             n.placed = true;
         }
     });

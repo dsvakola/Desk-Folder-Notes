@@ -97,7 +97,16 @@ function select(i: number): void {
   const top = selected * ROW;
   if (top < list.scrollTop) list.scrollTop = top;
   else if (top + ROW > list.scrollTop + list.clientHeight) list.scrollTop = top + ROW - list.clientHeight;
-  renderRows();
+  paintSelection();
+}
+
+/** Marks the selected row in place; rebuilding rows on click would break double-click. */
+function paintSelection(): void {
+  inner.querySelectorAll<HTMLElement>(".row").forEach((r) => {
+    const on = Number(r.dataset.index) === selected;
+    r.classList.toggle("selected", on);
+    r.setAttribute("aria-selected", on ? "true" : "false");
+  });
 }
 
 async function openSelected(i = selected): Promise<void> {
