@@ -18,9 +18,13 @@ Available now (Phase 1):
   On Windows 11 it is under **Show more options**. Installed per user, no administrator rights needed.
 - Notes list window and About box, each with a status bar.
 
+Available now (Phase 2):
+
+- Desktop notes with saved text (bold, italic, underline, strikethrough, bulleted and numbered lists), seven colours, size and position. Open notes come back where they were when the app starts or you sign in, and move onto a visible screen if their monitor is gone.
+- Notes list with search, and Recently deleted (restore, delete permanently, emptied after 30 days).
+
 Planned:
 
-- Phase 2: full desktop notes (colours, notes list, saved text, remembered positions, restore at sign-in).
 - Phase 3: notes anchored to Explorer folder windows, restored when the folder is reopened and
   rearranged when the window is resized.
 
