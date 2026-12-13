@@ -63,7 +63,7 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
                 "new" => {
                     let a = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(e) = ui::new_note(&a, NoteTarget::Desktop) {
+                        if let Err(e) = ui::new_note(&a, NoteTarget::Desktop, None) {
                             eprintln!("Tray action failed: {e}");
                         }
                     });

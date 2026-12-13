@@ -4,6 +4,8 @@ mod cli;
 mod commands;
 mod context_menu;
 mod error;
+mod geometry;
+mod notes;
 mod settings;
 mod state;
 mod tray;
@@ -22,7 +24,7 @@ fn handle_action(app: &AppHandle, action: Action) {
 
 fn run_action(app: &AppHandle, action: Action) {
     let r = match action {
-        Action::NewNote(target) => ui::new_note(app, target),
+        Action::NewNote(target) => ui::new_note(app, target, None),
         // Started by Windows at sign-in: stay quietly in the tray.
         Action::Autostart => Ok(()),
         // Started again by the user: bring up the notes list.
@@ -52,6 +54,17 @@ fn apply_startup_settings(app: &AppHandle) {
     }
 }
 
+/// Saves changed notes in the background, so typing and dragging never wait for the disk.
+fn start_note_saver(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            app.state::<AppState>().flush_notes();
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
@@ -70,12 +83,22 @@ pub fn run() {
             let handle = app.handle().clone();
             tray::create(&handle)?;
             apply_startup_settings(&handle);
+            start_note_saver(&handle);
+            // Bring back the desktop notes that were on screen last time.
+            let restore = handle.clone();
+            tauri::async_runtime::spawn(async move { ui::restore_notes(&restore) });
             let args: Vec<String> = std::env::args().collect();
             // Autostart stays quietly in the tray; a start by the user opens the list.
             handle_action(&handle, cli::parse(&args));
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Moving or resizing a note remembers its place.
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_))
+                && ui::note_id(window.label()).is_some()
+            {
+                ui::record_geometry(window.app_handle(), window.label());
+            }
             // Closing the notes list or About only hides it; the app lives in the tray.
             if let WindowEvent::CloseRequested { api, .. } = event
                 && (window.label() == ui::MAIN || window.label() == ui::ABOUT)
@@ -90,6 +113,13 @@ pub fn run() {
             commands::set_context_menu,
             commands::set_autostart,
             commands::new_note,
+            commands::open_note,
+            commands::close_note,
+            commands::delete_note,
+            commands::get_note,
+            commands::save_note_content,
+            commands::set_note_colour,
+            commands::list_notes,
             commands::open_about,
             commands::show_notes_list,
             commands::open_link,
@@ -98,7 +128,12 @@ pub fn run() {
         .build(tauri::generate_context!());
 
     match result {
-        Ok(app) => app.run(|_, _| {}),
+        Ok(app) => app.run(|app, event| {
+            // Whatever the way out, the notes are written before the program ends.
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<AppState>().flush_notes();
+            }
+        }),
         Err(e) => eprintln!("Memory Notes could not start: {e}"),
     }
 }

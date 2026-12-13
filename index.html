@@ -19,20 +19,34 @@
       </button>
     </header>
 
-    <main class="content">
-      <section class="empty" id="empty" data-status="Your notes will be listed here">
+    <div class="searchbar">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5" /><path d="M10 10l4 4" /></svg>
+      <input type="search" id="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" spellcheck="false" data-status="Type words to find notes (Ctrl+F)" />
+    </div>
+
+    <main class="content" id="content">
+      <div class="list" id="list" role="listbox" aria-label="Notes" tabindex="0" hidden>
+        <div class="list-inner" id="list-inner"></div>
+      </div>
+      <section class="empty" id="empty">
         <svg viewBox="0 0 48 48" class="empty-art" aria-hidden="true">
           <rect x="6" y="6" width="36" height="36" rx="5" class="note-body" />
           <rect x="6" y="6" width="36" height="8" rx="5" class="note-bar" />
           <path d="M14 24h20M14 30h20M14 36h12" class="note-lines" />
         </svg>
-        <p class="empty-title">No notes yet</p>
-        <p class="empty-hint">
+        <p class="empty-title" id="empty-title">No notes yet</p>
+        <p class="empty-hint" id="empty-hint">
           Right-click the desktop or any folder and choose <b>New Memory Note</b>
           (on Windows 11, under <b>Show more options</b>), or click <b>New note</b>.
         </p>
       </section>
     </main>
+
+    <div class="confirm-bar" id="confirm" hidden>
+      <span id="confirm-text">Delete this note?</span>
+      <button class="btn danger" id="confirm-yes">Delete</button>
+      <button class="btn" id="confirm-no">Cancel</button>
+    </div>
 
     <section class="settings" aria-label="Settings">
       <label class="switch" data-status="Start Memory Notes when you sign in to Windows">

@@ -3,6 +3,7 @@
 use crate::cli::NoteTarget;
 use crate::context_menu;
 use crate::error::{AppError, AppResult};
+use crate::notes::{COLOUR_COUNT, Note, NoteSummary, now_ms};
 use crate::settings::{self, Settings};
 use crate::state::AppState;
 use crate::{tray, ui};
@@ -13,6 +14,8 @@ use tauri_plugin_opener::OpenerExt;
 
 pub const WEBSITE: &str = "https://vsa.edu.in/software/";
 pub const EMAIL: &str = "softinquiry@vsa.edu.in";
+/// Largest note text accepted (1 MiB).
+const MAX_NOTE_BYTES: usize = 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,12 +61,79 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> AppResult<Settings> {
 // Commands that create windows must be async: a sync command runs on the
 // main thread, and building a webview there deadlocks on Windows.
 #[tauri::command]
-pub async fn new_note(app: AppHandle, folder: Option<String>) -> AppResult<()> {
+pub async fn new_note(
+    app: AppHandle,
+    folder: Option<String>,
+    near: Option<String>,
+) -> AppResult<()> {
     let target = match folder {
         Some(p) if !p.trim().is_empty() => NoteTarget::Folder(p),
         _ => NoteTarget::Desktop,
     };
-    ui::new_note(&app, target)
+    ui::new_note(&app, target, near)
+}
+
+#[tauri::command]
+pub async fn open_note(app: AppHandle, id: String) -> AppResult<()> {
+    ui::open_note(&app, &id)
+}
+
+#[tauri::command]
+pub fn close_note(app: AppHandle, id: String) -> AppResult<()> {
+    ui::close_note(&app, &id)
+}
+
+#[tauri::command]
+pub fn delete_note(app: AppHandle, id: String) -> AppResult<()> {
+    ui::delete_note(&app, &id)
+}
+
+#[tauri::command]
+pub fn get_note(app: AppHandle, id: String) -> AppResult<Note> {
+    app.state::<AppState>()
+        .read_notes(|s| s.get(&id).cloned())?
+        .ok_or_else(|| AppError::Other("That note no longer exists.".into()))
+}
+
+/// Saves a note's text. `html` is the formatted text, `text` the plain text.
+#[tauri::command]
+pub fn save_note_content(app: AppHandle, id: String, html: String, text: String) -> AppResult<()> {
+    if html.len() > MAX_NOTE_BYTES || text.len() > MAX_NOTE_BYTES {
+        return Err(AppError::Other("This note is too long to save.".into()));
+    }
+    let changed = app.state::<AppState>().edit_notes(|s| {
+        s.get_mut(&id).map(|n| {
+            n.html = html;
+            n.text = text;
+            n.updated = now_ms();
+        })
+    })?;
+    if changed.is_some() {
+        let _ = app.emit(ui::NOTES_CHANGED, ());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_note_colour(app: AppHandle, id: String, colour: u8) -> AppResult<()> {
+    if colour >= COLOUR_COUNT {
+        return Err(AppError::Other("Unknown note colour.".into()));
+    }
+    app.state::<AppState>().edit_notes(|s| {
+        if let Some(n) = s.get_mut(&id) {
+            n.colour = colour;
+            n.updated = now_ms();
+        }
+    })?;
+    let _ = app.emit(ui::NOTES_CHANGED, ());
+    Ok(())
+}
+
+/// The notes list, newest first; `query` keeps only notes containing all its words.
+#[tauri::command]
+pub fn list_notes(app: AppHandle, query: Option<String>) -> AppResult<Vec<NoteSummary>> {
+    let q = query.unwrap_or_default();
+    app.state::<AppState>().read_notes(|s| s.search(&q))
 }
 
 #[tauri::command]

@@ -18,6 +18,36 @@ export interface Settings {
   firstRunDone: boolean;
 }
 
+export type NoteKind = "desktop" | "folder";
+
+export interface Note {
+  id: string;
+  kind: NoteKind;
+  path: string;
+  html: string;
+  text: string;
+  colour: number;
+  open: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  placed: boolean;
+  created: number;
+  updated: number;
+}
+
+export interface NoteSummary {
+  id: string;
+  kind: NoteKind;
+  path: string;
+  title: string;
+  snippet: string;
+  colour: number;
+  open: boolean;
+  updated: number;
+}
+
 export type LinkKind = "website" | "email";
 
 export const getAppInfo = (): Promise<AppInfo> => invoke("get_app_info");
@@ -26,8 +56,17 @@ export const setContextMenu = (enabled: boolean): Promise<Settings> =>
   invoke("set_context_menu", { enabled });
 export const setAutostart = (enabled: boolean): Promise<Settings> =>
   invoke("set_autostart", { enabled });
-export const newNote = (folder?: string): Promise<void> =>
-  invoke("new_note", { folder: folder ?? null });
+export const newNote = (folder?: string, near?: string): Promise<void> =>
+  invoke("new_note", { folder: folder ?? null, near: near ?? null });
+export const openNote = (id: string): Promise<void> => invoke("open_note", { id });
+export const closeNote = (id: string): Promise<void> => invoke("close_note", { id });
+export const deleteNote = (id: string): Promise<void> => invoke("delete_note", { id });
+export const getNote = (id: string): Promise<Note> => invoke("get_note", { id });
+export const saveNoteContent = (id: string, html: string, text: string): Promise<void> =>
+  invoke("save_note_content", { id, html, text });
+export const setNoteColour = (id: string, colour: number): Promise<void> =>
+  invoke("set_note_colour", { id, colour });
+export const listNotes = (query = ""): Promise<NoteSummary[]> => invoke("list_notes", { query });
 export const openAbout = (): Promise<void> => invoke("open_about");
 export const showNotesList = (): Promise<void> => invoke("show_notes_list");
 export const openLink = (kind: LinkKind): Promise<void> => invoke("open_link", { kind });
@@ -35,6 +74,9 @@ export const quitApp = (): Promise<void> => invoke("quit_app");
 
 export const onSettingsChanged = (cb: (s: Settings) => void): Promise<UnlistenFn> =>
   listen<Settings>("settings-changed", (e) => cb(e.payload));
+
+export const onNotesChanged = (cb: () => void): Promise<UnlistenFn> =>
+  listen("notes-changed", () => cb());
 
 /** Turns a rejected command into a readable sentence. */
 export function errorText(e: unknown): string {

@@ -1,6 +1,7 @@
-// Notes list window (Phase 1: empty list, settings and status bar).
+// Notes list window: search, a virtual list of notes, settings and the status bar.
 import { Menu, MenuItem, CheckMenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import * as api from "./api";
+import { colourAt } from "./colours";
 import { StatusBar } from "./statusbar";
 import { suppressBrowserMenu, escToClose } from "./window";
 
@@ -10,6 +11,134 @@ const status = new StatusBar($("status"));
 const chkAuto = $<HTMLInputElement>("chk-autostart");
 const chkCtx = $<HTMLInputElement>("chk-ctxmenu");
 let current: api.Settings | null = null;
+
+// ---- notes list (virtual: only the rows in view exist in the page) ----------
+const ROW = 60;
+const list = $("list");
+const inner = $("list-inner");
+const search = $<HTMLInputElement>("search");
+let items: api.NoteSummary[] = [];
+let total = 0;
+let selected = -1;
+let pendingDelete: string | null = null;
+
+const dateText = (ms: number): string => {
+  const d = new Date(ms);
+  const now = new Date();
+  const same = d.toDateString() === now.toDateString();
+  return same
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+};
+const folderName = (p: string): string => p.replace(/\\+$/, "").split("\\").pop() || p;
+
+function renderRows(): void {
+  const top = list.scrollTop;
+  const first = Math.max(0, Math.floor(top / ROW) - 3);
+  const last = Math.min(items.length, Math.ceil((top + list.clientHeight) / ROW) + 3);
+  inner.style.height = `${items.length * ROW}px`;
+  const rows: HTMLElement[] = [];
+  for (let i = first; i < last; i++) {
+    const n = items[i];
+    const c = colourAt(n.colour);
+    const row = document.createElement("div");
+    row.className = "row" + (i === selected ? " selected" : "");
+    row.style.top = `${i * ROW}px`;
+    row.style.setProperty("--c", c.bar);
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", i === selected ? "true" : "false");
+    row.dataset.index = String(i);
+    row.dataset.status = "Double-click to show this note";
+    const title = document.createElement("div");
+    title.className = "row-title";
+    title.textContent = n.title || "Empty note";
+    if (!n.title) title.classList.add("muted");
+    const snip = document.createElement("div");
+    snip.className = "row-snippet";
+    snip.textContent = n.snippet;
+    const meta = document.createElement("div");
+    meta.className = "row-meta";
+    meta.textContent = `${n.kind === "folder" ? folderName(n.path) : "Desktop"} · ${dateText(n.updated)}`;
+    row.append(title, snip, meta);
+    rows.push(row);
+  }
+  inner.replaceChildren(...rows);
+}
+
+function showList(): void {
+  const has = items.length > 0;
+  list.hidden = !has;
+  $("empty").hidden = has;
+  if (!has) {
+    const searching = search.value.trim() !== "";
+    $("empty-title").textContent = searching ? "No matching notes" : "No notes yet";
+    $("empty-hint").hidden = searching;
+  }
+  renderRows();
+}
+
+async function refresh(): Promise<void> {
+  try {
+    const q = search.value;
+    const [found, all] = await Promise.all([api.listNotes(q), q.trim() ? api.listNotes("") : null]);
+    items = found;
+    total = all ? all.length : found.length;
+    if (selected >= items.length) selected = items.length - 1;
+    showList();
+    if (q.trim()) status.set(`${items.length} of ${total} notes match`, true);
+  } catch (e) {
+    status.set(api.errorText(e), true);
+  }
+}
+
+function select(i: number): void {
+  if (!items.length) return;
+  selected = Math.max(0, Math.min(items.length - 1, i));
+  const top = selected * ROW;
+  if (top < list.scrollTop) list.scrollTop = top;
+  else if (top + ROW > list.scrollTop + list.clientHeight) list.scrollTop = top + ROW - list.clientHeight;
+  renderRows();
+}
+
+async function openSelected(i = selected): Promise<void> {
+  const n = items[i];
+  if (!n) return;
+  try {
+    await api.openNote(n.id);
+    status.set("Note shown on the screen.", true);
+  } catch (e) {
+    status.set(api.errorText(e), true);
+  }
+}
+
+function askDelete(i: number): void {
+  const n = items[i];
+  if (!n) return;
+  pendingDelete = n.id;
+  $("confirm-text").textContent = `Delete “${n.title || "Empty note"}”? This cannot be undone.`;
+  $("confirm").hidden = false;
+  $("confirm-no").focus();
+}
+
+function endDelete(): void {
+  pendingDelete = null;
+  $("confirm").hidden = true;
+}
+
+async function noteMenu(i: number, e: MouseEvent): Promise<void> {
+  e.preventDefault();
+  select(i);
+  const m = await Menu.new({
+    items: [
+      await MenuItem.new({ text: "Open", action: () => void openSelected(i) }),
+      await PredefinedMenuItem.new({ item: "Separator" }),
+      await MenuItem.new({ text: "Delete", action: () => askDelete(i) }),
+    ],
+  });
+  status.set("Choose an action from the menu");
+  await m.popup();
+  status.idle();
+}
 
 function render(s: api.Settings): void {
   current = s;
@@ -45,6 +174,8 @@ async function toggle(kind: "auto" | "ctx", on: boolean): Promise<void> {
 async function showContextMenu(e: MouseEvent): Promise<void> {
   const t = e.target as HTMLElement | null;
   if (t?.closest("input, textarea")) return;
+  const row = t?.closest<HTMLElement>(".row");
+  if (row) return void noteMenu(Number(row.dataset.index), e);
   e.preventDefault();
   const s = current ?? (await api.getSettings());
   const menu = await Menu.new({
@@ -69,11 +200,51 @@ document.addEventListener("contextmenu", (e) => void showContextMenu(e));
 $("btn-new").addEventListener("click", () => void createNote());
 chkAuto.addEventListener("change", () => void toggle("auto", chkAuto.checked));
 chkCtx.addEventListener("change", () => void toggle("ctx", chkCtx.checked));
+list.addEventListener("scroll", renderRows);
+window.addEventListener("resize", renderRows);
+list.addEventListener("click", (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>(".row");
+  if (row) select(Number(row.dataset.index));
+});
+list.addEventListener("dblclick", (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>(".row");
+  if (row) void openSelected(Number(row.dataset.index));
+});
+list.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); select(selected + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); select(selected - 1); }
+  else if (e.key === "Home") { e.preventDefault(); select(0); }
+  else if (e.key === "End") { e.preventDefault(); select(items.length - 1); }
+  else if (e.key === "Enter") { e.preventDefault(); void openSelected(); }
+  else if (e.key === "Delete") { e.preventDefault(); askDelete(selected); }
+});
+let searchTimer = 0;
+search.addEventListener("input", () => {
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => { list.scrollTop = 0; selected = -1; void refresh(); }, 120);
+});
+search.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; void refresh(); }
+  else if (e.key === "ArrowDown" && items.length) { e.preventDefault(); list.focus(); select(Math.max(selected, 0)); }
+  else if (e.key === "Enter" && items.length) { e.preventDefault(); void openSelected(Math.max(selected, 0)); }
+});
+$("confirm-yes").addEventListener("click", () => {
+  const id = pendingDelete;
+  endDelete();
+  if (id) void api.deleteNote(id).then(() => status.set("Note deleted.", true)).catch((e) => status.set(api.errorText(e), true));
+});
+$("confirm-no").addEventListener("click", endDelete);
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
     void createNote();
+  } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    search.focus();
+    search.select();
   }
 });
+void refresh();
+void api.onNotesChanged(() => void refresh());
 void api.getSettings().then(render);
 void api.onSettingsChanged(render);
