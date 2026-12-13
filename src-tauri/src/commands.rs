@@ -39,7 +39,7 @@ pub fn get_app_info(app: AppHandle) -> AppInfo {
         developers: "Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar".into(),
         website: WEBSITE.into(),
         email: EMAIL.into(),
-        license: "Freeware, all rights reserved".into(),
+        license: "GPL-3.0-only".into(),
     }
 }
 

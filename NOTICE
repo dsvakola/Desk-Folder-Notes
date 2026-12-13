@@ -1,16 +1,18 @@
 Memory Notes
-Copyright (C) 2026 Vidyasagar Academy. All rights reserved.
+Copyright (C) 2026 Vidyasagar Academy
 
 Developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar,
 for Vidyasagar Academy.
 Website: https://vsa.edu.in/software/
 Email:   softinquiry@vsa.edu.in
 
-Memory Notes is freeware: free to use, all rights reserved by
-Vidyasagar Academy. It may not be modified, sold or redistributed in
-modified form. See LICENSE for the full terms.
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License, version 3 only
+(GPL-3.0-only), as published by the Free Software Foundation. See LICENSE.
 
-It is provided "as is", without warranty of any kind.
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE.
 
 Third-party components (each under its own license, MIT and/or Apache-2.0):
 Tauri, tauri-plugin-single-instance, tauri-plugin-autostart,
