@@ -22,7 +22,7 @@ echo.
 echo === Building %APP% v!VER! ===
 echo.
 
-call pnpm install
+call pnpm install --config.confirmModulesPurge=false
 if errorlevel 1 goto :fail
 
 call pnpm tauri build
