@@ -2,7 +2,7 @@
 
 Offline sticky notes for Windows: on the desktop, and in a notes pane beside Explorer folder windows.
 
-- **Version:** 0.5.3
+- **Version:** 0.5.4
 - **Developed by:** Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
 - **Website:** https://vsa.edu.in/software/
 - **Email:** softinquiry@vsa.edu.in
