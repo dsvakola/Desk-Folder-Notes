@@ -75,7 +75,7 @@ pub fn show_about(app: &AppHandle) -> AppResult<()> {
     WebviewWindowBuilder::new(app, ABOUT, WebviewUrl::App("about.html".into()))
         .title("About Memory Notes")
         .inner_size(460.0, 600.0)
-        .min_inner_size(440.0, 560.0)
+        .min_inner_size(440.0, 380.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)

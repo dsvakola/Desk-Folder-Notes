@@ -32,10 +32,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GA_ROOT, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetClassNameW,
-    GetMessageW, GetParent, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_TOP, IsIconic, KillTimer, MSG, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos,
-    TranslateMessage, WS_EX_TOPMOST,
+    GetForegroundWindow, GetMessageW, GetParent, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, HWND_TOP, IsIconic, KillTimer, MSG, SW_SHOWNORMAL,
+    SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetForegroundWindow, SetTimer, SetWindowPos, TranslateMessage, WS_EX_TOPMOST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUI_INMOVESIZE, GUITHREADINFO, GetGUIThreadInfo, GetWindowPlacement, IsZoomed,
@@ -67,6 +67,12 @@ const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
 const WINEVENT_OUTOFCONTEXT: u32 = 0;
 /// Waits this long after the last event before asking Explorer where it is.
 const SETTLE_MS: u32 = 40;
+/// Pause between looks while the Explorer window in front is not listed yet, and how many.
+const RETRY_MS: u32 = 700;
+const RETRIES: u8 = 12;
+/// Looks after start-up, every few seconds, until Explorer has surely started.
+const STARTUP_MS: u32 = 4000;
+const STARTUP_LOOKS: u8 = 15;
 /// SID_STopLevelBrowser: asks a shell window for the browser of its active tab.
 const SID_TOP_LEVEL_BROWSER: windows::core::GUID =
     windows::core::GUID::from_u128(0x4c96be40_915c_11cf_99d3_00aa004ae837);
@@ -153,7 +159,11 @@ pub fn start(app: AppHandle) {
                 0,
                 WINEVENT_OUTOFCONTEXT,
             );
-            WATCH.with(|w| w.borrow_mut().global.push(h));
+            WATCH.with(|w| {
+                let mut w = w.borrow_mut();
+                w.global.push(h);
+                w.startup = STARTUP_LOOKS;
+            });
             refresh();
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -170,6 +180,10 @@ struct Watch {
     /// Hooks per Explorer process.
     per_pid: HashMap<u32, Vec<HWINEVENTHOOK>>,
     timer: usize,
+    /// Looks still to make because the Explorer window in front is not listed yet.
+    retries: u8,
+    /// Looks still to make after start-up, while Windows finishes starting Explorer.
+    startup: u8,
 }
 
 thread_local! {
@@ -205,6 +219,9 @@ unsafe extern "system" fn on_event(
             }
             // SAFETY: valid window handle from the event.
             if unsafe { is_explorer_window(hwnd) } {
+                // A window opened soon after Windows started can take a few seconds to
+                // register with Explorer: keep looking until it is listed.
+                WATCH.with(|w| w.borrow_mut().retries = RETRIES);
                 schedule_refresh();
             }
         }
@@ -253,13 +270,31 @@ unsafe fn class_name(hwnd: HWND) -> String {
 
 /// Waits for the burst of events to settle, then looks at Explorer once.
 fn schedule_refresh() {
+    schedule_refresh_in(SETTLE_MS);
+}
+
+fn schedule_refresh_in(ms: u32) {
     WATCH.with(|w| {
         let mut w = w.borrow_mut();
         if w.timer == 0 {
             // SAFETY: a thread timer without a window; `on_timer` runs on this thread.
-            w.timer = unsafe { SetTimer(None, 0, SETTLE_MS, Some(on_timer)) };
+            w.timer = unsafe { SetTimer(None, 0, ms, Some(on_timer)) };
         }
     });
+}
+
+/// True when the Explorer window in front is not in `found` yet.
+unsafe fn front_window_missing(found: &[ExWin]) -> bool {
+    // SAFETY: the calls only read window information.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || !is_explorer_window(fg) {
+            return false;
+        }
+        let root = GetAncestor(fg, GA_ROOT);
+        let top = if root.0.is_null() { fg } else { root };
+        !found.iter().any(|w| w.hwnd == top.0 as isize)
+    }
 }
 
 unsafe extern "system" fn on_timer(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
@@ -387,12 +422,32 @@ unsafe fn refresh() {
     // SAFETY: COM is started on the watcher thread.
     let found = unsafe { enumerate() };
     let Some(hub) = hub() else { return };
+    // SAFETY: only reads window information.
+    let missing = unsafe { front_window_missing(&found) };
     let pids: HashSet<u32> = found.iter().map(|w| w.pid).collect();
     if let Ok(mut w) = hub.windows.lock() {
         *w = found;
     }
     ensure_hooks(&pids);
     sync_async();
+    // Look again soon: Explorer may not list a new window at once, and right after
+    // sign-in it may not be ready at all.
+    let again = WATCH.with(|w| {
+        let mut w = w.borrow_mut();
+        let mut ms = 0;
+        if missing && w.retries > 0 {
+            w.retries -= 1;
+            ms = RETRY_MS;
+        }
+        if ms == 0 && w.startup > 0 {
+            w.startup -= 1;
+            ms = STARTUP_MS;
+        }
+        ms
+    });
+    if again > 0 {
+        schedule_refresh_in(again);
+    }
 }
 
 /// Looks at Explorer from another thread (used when a note is made from the
