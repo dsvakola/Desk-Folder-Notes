@@ -20,3 +20,12 @@ If the Explorer window memory notes is not possible or it becomes very heavy or 
 1. The should be a single notic board like small right pane in which I will write whatever I like.
 2. You can keep the size of this right pane same say about 15% of the entire explorer window size.
 3. If the right pane is not possible then I would like to have a small not so wide notice bar strip, in which I will write 4-5 small notes.
+
+## Design decision (13 December 2026)
+Separate sticky notes inside Explorer windows were replaced by the right-pane option above:
+1. One transparent pane per Explorer window, docked at its right edge, full height, about 15% of
+   the window width (at least 220 px).
+2. Click and type; Enter is a new line and Ctrl+Enter starts a new note in another colour.
+   Notes appear as horizontal strips (white card with a coloured left bar).
+3. The pane restores with its folder, follows the window, and narrows Explorer when there is no
+   room beside it. Desktop notes stay as separate sticky notes.

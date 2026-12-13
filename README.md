@@ -1,8 +1,8 @@
 # Memory Notes
 
-Offline sticky notes for Windows: on the desktop and inside Explorer folders.
+Offline sticky notes for Windows: on the desktop, and in a notes pane beside Explorer folder windows.
 
-- **Version:** 0.0.5 (development)
+- **Version:** 0.4.0
 - **Developed by:** Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
 - **Website:** https://vsa.edu.in/software/
 - **Email:** softinquiry@vsa.edu.in
@@ -10,23 +10,33 @@ Offline sticky notes for Windows: on the desktop and inside Explorer folders.
 
 ## Features
 
-Available now (Phase 1):
+Desktop and tray:
 
 - Lives in the system tray, with no taskbar button. Only one copy runs at a time.
 - Starts with Windows (can be turned off from the tray or the Notes list).
 - **New Memory Note** on the right-click menu of the desktop and of any folder background.
   On Windows 11 it is under **Show more options**. Installed per user, no administrator rights needed.
+- Desktop notes with saved text (bold, italic, underline, strikethrough, bulleted and numbered lists),
+  seven colours, size and position. Open notes come back where they were when the app starts or you
+  sign in, and move onto a visible screen if their monitor is gone.
+- Notes list with search, and Recently deleted (restore, delete permanently, emptied after 30 days).
 - Notes list window and About box, each with a status bar.
 
-Available now (Phase 2):
+Explorer notes pane:
 
-- Desktop notes with saved text (bold, italic, underline, strikethrough, bulleted and numbered lists), seven colours, size and position. Open notes come back where they were when the app starts or you sign in, and move onto a visible screen if their monitor is gone.
-- Notes list with search, and Recently deleted (restore, delete permanently, emptied after 30 days).
-
-Planned:
-
-- Phase 3: notes anchored to Explorer folder windows, restored when the folder is reopened and
-  rearranged when the window is resized.
+- Choose **New Memory Note** on a folder background and a transparent pane opens at the right edge
+  of that Explorer window, full height. The folder's notes are shown in it as white strips, each
+  with a coloured bar on the left.
+- Click and type. **Enter** starts a new line; **Ctrl+Enter** starts a new note below in the next colour.
+  Ctrl+B / I / U / T format the text.
+- Right-click a note for Cut, Copy, Paste, formatting, New note below, colour and Delete note.
+  An emptied note is removed by itself.
+- The pane follows its window when it is moved, resized, minimised or switched to another tab or
+  folder, and shows only for folders that have notes. Closing and reopening a folder, or signing in
+  again, brings its notes back.
+- If there is no room beside the window (for example when it is maximised), Explorer is narrowed by
+  the pane width and given back its size when the pane closes or the app exits.
+- The watcher uses Windows accessibility events, not polling, so it uses almost no CPU when idle.
 
 The full requirements are in [docs/requirements.md](docs/requirements.md).
 
