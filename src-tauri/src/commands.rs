@@ -1,5 +1,7 @@
 //! Commands called from the UI through `api.ts`.
 
+use crate::autosave::{self, BackupInfo};
+use crate::backup;
 use crate::cli::NoteTarget;
 use crate::context_menu;
 use crate::error::{AppError, AppResult};
@@ -10,6 +12,7 @@ use crate::{tray, ui};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 pub const WEBSITE: &str = "https://vsa.edu.in/software/";
@@ -224,6 +227,90 @@ pub fn empty_trash(app: AppHandle) -> AppResult<()> {
 #[tauri::command]
 pub async fn open_about(app: AppHandle) -> AppResult<()> {
     ui::show_about(&app)
+}
+
+#[tauri::command]
+pub async fn open_help(app: AppHandle) -> AppResult<()> {
+    ui::show_help(&app)
+}
+
+#[tauri::command]
+pub fn get_backup_info(app: AppHandle) -> BackupInfo {
+    autosave::info(&app)
+}
+
+#[tauri::command]
+pub fn set_backup_enabled(app: AppHandle, enabled: bool) -> AppResult<BackupInfo> {
+    update_settings(&app, |s| s.backup_enabled = enabled)?;
+    if enabled {
+        autosave::auto(&app);
+    }
+    let _ = app.emit(autosave::BACKUP_CHANGED, ());
+    Ok(autosave::info(&app))
+}
+
+/// Lets the user pick the backup folder; a cancelled dialog changes nothing.
+#[tauri::command]
+pub async fn choose_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
+    let start = backup::effective_dir(&app.state::<AppState>().settings().backup_path);
+    let mut dlg = app.dialog().file().set_title("Choose the backup folder");
+    if start.is_dir() {
+        dlg = dlg.set_directory(&start);
+    }
+    if let Some(picked) = dlg.blocking_pick_folder() {
+        let dir = picked
+            .into_path()
+            .map_err(|_| AppError::Other("That folder cannot be used.".into()))?;
+        backup::check_writable(&dir)?;
+        let text = dir.display().to_string();
+        update_settings(&app, |s| s.backup_path = text)?;
+        autosave::auto(&app);
+    }
+    Ok(autosave::info(&app))
+}
+
+/// Goes back to the default backup folder (Documents\Memory Notes Backup).
+#[tauri::command]
+pub fn reset_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
+    update_settings(&app, |s| s.backup_path.clear())?;
+    autosave::auto(&app);
+    Ok(autosave::info(&app))
+}
+
+#[tauri::command]
+pub async fn backup_now(app: AppHandle) -> AppResult<BackupInfo> {
+    autosave::run_now(&app)?;
+    Ok(autosave::info(&app))
+}
+
+/// Brings back notes from a backup file: notes that are missing, and notes the backup
+/// holds in a newer version. Returns how many notes were added or updated.
+#[tauri::command]
+pub async fn restore_backup(app: AppHandle) -> AppResult<usize> {
+    let start = backup::effective_dir(&app.state::<AppState>().settings().backup_path);
+    let mut dlg = app
+        .dialog()
+        .file()
+        .set_title("Choose a backup to restore")
+        .add_filter("Memory Notes backup", &["json"]);
+    if start.is_dir() {
+        dlg = dlg.set_directory(&start);
+    }
+    let Some(picked) = dlg.blocking_pick_file() else {
+        return Ok(0);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| AppError::Other("That file cannot be used.".into()))?;
+    let theirs = backup::read(&path)?;
+    // Keep what is there today safe before it is changed.
+    let _ = autosave::run_now(&app);
+    let state = app.state::<AppState>();
+    let n = state.edit_notes(|s| backup::merge(s, theirs))?;
+    state.flush_notes();
+    crate::explorer::sync_async();
+    let _ = app.emit(ui::NOTES_CHANGED, ());
+    Ok(n)
 }
 
 #[tauri::command]

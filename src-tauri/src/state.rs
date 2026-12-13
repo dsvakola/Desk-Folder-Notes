@@ -1,5 +1,6 @@
 //! Shared application state.
 
+use crate::autosave::BackupStatus;
 use crate::error::{AppError, AppResult};
 use crate::notes::NoteStore;
 use crate::settings::{self, Settings};
@@ -21,6 +22,9 @@ pub struct AppState {
     pub note_counter: AtomicU32,
     pub notes: Mutex<NoteStore>,
     pub notes_dirty: AtomicBool,
+    pub backup: Mutex<BackupStatus>,
+    /// Notes changed since the last backup.
+    pub backup_pending: AtomicBool,
 }
 
 impl AppState {
@@ -36,6 +40,8 @@ impl AppState {
             note_counter: AtomicU32::new(0),
             notes: Mutex::new(notes),
             notes_dirty: AtomicBool::new(dropped > 0),
+            backup: Mutex::new(BackupStatus::default()),
+            backup_pending: AtomicBool::new(false),
         }
     }
 
@@ -67,7 +73,9 @@ impl AppState {
     pub fn flush_notes(&self) {
         if self.notes_dirty.swap(false, Ordering::AcqRel) {
             let result = self.read_notes(|n| n.save(&self.data_dir));
-            if !matches!(result, Ok(Ok(()))) {
+            if matches!(result, Ok(Ok(()))) {
+                self.backup_pending.store(true, Ordering::Release);
+            } else {
                 // Try again at the next flush.
                 self.notes_dirty.store(true, Ordering::Release);
             }

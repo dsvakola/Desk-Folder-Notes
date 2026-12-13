@@ -14,16 +14,54 @@ use tauri::{
 
 pub const MAIN: &str = "main";
 pub const ABOUT: &str = "about";
+pub const HELP: &str = "help";
 /// Event sent to every window when notes are added, removed or changed.
 pub const NOTES_CHANGED: &str = "notes-changed";
 
-/// Shows the "Notes list" main window (created hidden at start-up).
+/// Shows the "Notes list" window. It is built the first time it is wanted, not at start-up,
+/// so the tray icon appears sooner when Windows starts.
 pub fn show_main(app: &AppHandle) -> AppResult<()> {
     if let Some(w) = app.get_webview_window(MAIN) {
         w.unminimize()?;
         w.show()?;
         w.set_focus()?;
+        return Ok(());
     }
+    // Building a window on the calling thread can deadlock on Windows: use a worker.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // The page shows the window itself once it has painted.
+        let built = WebviewWindowBuilder::new(&app, MAIN, WebviewUrl::App("index.html".into()))
+            .title("Memory Notes")
+            .inner_size(540.0, 680.0)
+            .min_inner_size(420.0, 520.0)
+            .skip_taskbar(true)
+            .center()
+            .visible(false)
+            .build();
+        if let Err(e) = built {
+            eprintln!("Could not open the notes list: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// Shows the Help window (built when first wanted).
+pub fn show_help(app: &AppHandle) -> AppResult<()> {
+    if let Some(w) = app.get_webview_window(HELP) {
+        w.unminimize()?;
+        w.show()?;
+        w.set_focus()?;
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, HELP, WebviewUrl::App("help.html".into()))
+        .title("Memory Notes Help")
+        .inner_size(720.0, 640.0)
+        .min_inner_size(480.0, 400.0)
+        .skip_taskbar(true)
+        .center()
+        .visible(false)
+        .build()?;
     Ok(())
 }
 
@@ -36,8 +74,8 @@ pub fn show_about(app: &AppHandle) -> AppResult<()> {
     }
     WebviewWindowBuilder::new(app, ABOUT, WebviewUrl::App("about.html".into()))
         .title("About Memory Notes")
-        .inner_size(440.0, 620.0)
-        .min_inner_size(400.0, 580.0)
+        .inner_size(480.0, 760.0)
+        .min_inner_size(440.0, 700.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -164,6 +202,7 @@ pub fn new_note(app: &AppHandle, target: NoteTarget, near: Option<String>) -> Ap
     build_note_window(app, &note)?;
     state.flush_notes();
     let _ = app.emit(NOTES_CHANGED, ());
+    crate::autosave::auto(app);
     Ok(())
 }
 
@@ -207,6 +246,7 @@ pub fn add_strip(
     state.flush_notes();
     explorer::sync_async();
     let _ = app.emit(NOTES_CHANGED, ());
+    crate::autosave::auto(app);
     Ok(note)
 }
 

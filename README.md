@@ -2,7 +2,7 @@
 
 Offline sticky notes for Windows: on the desktop, and in a notes pane beside Explorer folder windows.
 
-- **Version:** 0.4.2
+- **Version:** 0.5.0
 - **Developed by:** Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
 - **Website:** https://vsa.edu.in/software/
 - **Email:** softinquiry@vsa.edu.in
@@ -20,7 +20,17 @@ Desktop and tray:
   seven colours, size and position. Open notes come back where they were when the app starts or you
   sign in, and move onto a visible screen if their monitor is gone.
 - Notes list with search, and Recently deleted (restore, delete permanently, emptied after 30 days).
-- Notes list window and About box, each with a status bar.
+- Notes list window, About box and a detailed Help guide, each with a status bar. Help (?) and
+  About (i) are small icons in the notes list; Help is also in the tray menu and on F1.
+
+Backup:
+
+- All notes are copied to a backup folder the user chooses (default: Documents\Memory Notes Backup),
+  as dated JSON files; the 30 newest are kept, and nothing is written when nothing changed.
+- Automatic backup when a note is added (desktop or Explorer), when Windows signs out, restarts or
+  shuts down, when the program exits, shortly after it starts, and every few minutes while notes change.
+- **Back up now** and **Restore…** (merges missing and newer notes from a backup file; nothing is removed).
+- The tray icon appears first at start-up: the notes list window is only built when first opened.
 
 Explorer notes pane:
 

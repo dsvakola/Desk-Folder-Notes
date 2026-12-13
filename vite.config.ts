@@ -12,6 +12,7 @@ export default defineConfig({
       input: {
         main: resolve(root, "index.html"),
         about: resolve(root, "about.html"),
+        help: resolve(root, "help.html"),
         note: resolve(root, "note.html"),
         pane: resolve(root, "pane.html"),
       },

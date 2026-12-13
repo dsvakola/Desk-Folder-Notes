@@ -13,6 +13,7 @@ suppressBrowserMenu();
 escToClose();
 
 $("btn-ok").addEventListener("click", () => void getCurrentWindow().close());
+$("btn-help").addEventListener("click", () => void api.openHelp());
 for (const [id, kind] of [["lnk-web", "website"], ["lnk-mail", "email"]] as const) {
   $(id).addEventListener("click", (e) => {
     e.preventDefault();

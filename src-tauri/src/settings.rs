@@ -17,6 +17,10 @@ pub struct Settings {
     pub autostart_enabled: bool,
     /// Set once the first-run defaults have been applied.
     pub first_run_done: bool,
+    /// Copy the notes to the backup folder automatically.
+    pub backup_enabled: bool,
+    /// Backup folder chosen by the user; empty means Documents\Memory Notes Backup.
+    pub backup_path: String,
 }
 
 impl Default for Settings {
@@ -25,6 +29,8 @@ impl Default for Settings {
             context_menu_enabled: true,
             autostart_enabled: true,
             first_run_done: false,
+            backup_enabled: true,
+            backup_path: String::new(),
         }
     }
 }
@@ -82,6 +88,8 @@ mod tests {
             context_menu_enabled: false,
             autostart_enabled: true,
             first_run_done: true,
+            backup_enabled: false,
+            backup_path: "D:\\Backups".into(),
         };
         save(dir.path(), &s).unwrap();
         assert_eq!(load(dir.path()), s);

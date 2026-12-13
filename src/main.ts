@@ -3,7 +3,7 @@ import { Menu, MenuItem, CheckMenuItem, PredefinedMenuItem } from "@tauri-apps/a
 import * as api from "./api";
 import { colourAt } from "./colours";
 import { StatusBar } from "./statusbar";
-import { suppressBrowserMenu, escToClose } from "./window";
+import { suppressBrowserMenu, escToClose, revealWhenReady } from "./window";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -227,6 +227,7 @@ async function showContextMenu(e: MouseEvent): Promise<void> {
       await CheckMenuItem.new({ text: "Start with Windows", checked: s.autostartEnabled, action: () => void toggle("auto", !s.autostartEnabled) }),
       await CheckMenuItem.new({ text: "Show in right-click menu", checked: s.contextMenuEnabled, action: () => void toggle("ctx", !s.contextMenuEnabled) }),
       await PredefinedMenuItem.new({ item: "Separator" }),
+      await MenuItem.new({ text: "Help", accelerator: "F1", action: () => void api.openHelp() }),
       await MenuItem.new({ text: "About Memory Notes", action: () => void api.openAbout() }),
       await MenuItem.new({ text: "Exit", action: () => void api.quitApp() }),
     ],
@@ -235,6 +236,56 @@ async function showContextMenu(e: MouseEvent): Promise<void> {
   await menu.popup();
   status.idle();
 }
+
+// ---- backup ------------------------------------------------------------------
+const chkBackup = $<HTMLInputElement>("chk-backup");
+
+function renderBackup(b: api.BackupInfo): void {
+  chkBackup.checked = b.enabled;
+  $("backup-path").textContent = b.path;
+  $("backup-path").title = b.path;
+  $("btn-bk-default").hidden = !b.custom;
+  const last = $("backup-last");
+  last.classList.toggle("error", b.error !== "");
+  last.textContent = b.error
+    ? `Backup failed: ${b.error}`
+    : b.lastBackup
+      ? `Last backup ${dateText(b.lastBackup)}`
+      : b.enabled
+        ? "Backs up when a note is added and when you sign out or shut down"
+        : "Automatic backup is off";
+  last.title = last.textContent;
+}
+
+async function backupJob(job: Promise<api.BackupInfo>, done: string): Promise<void> {
+  try {
+    renderBackup(await job);
+    status.set(done, true);
+  } catch (e) {
+    status.set(api.errorText(e), true);
+    void api.getBackupInfo().then(renderBackup);
+  }
+}
+
+async function restoreFromBackup(): Promise<void> {
+  try {
+    const n = await api.restoreBackup();
+    status.set(n > 0 ? `${n} note${n === 1 ? "" : "s"} brought back from the backup.` : "Nothing to bring back: your notes are already as new as the backup.", true);
+  } catch (e) {
+    status.set(api.errorText(e), true);
+  }
+}
+
+chkBackup.addEventListener("change", () =>
+  void backupJob(api.setBackupEnabled(chkBackup.checked), chkBackup.checked ? "Automatic backup is on." : "Automatic backup is off."));
+$("btn-bk-change").addEventListener("click", () => void backupJob(api.chooseBackupFolder(), "Backup folder saved."));
+$("btn-bk-default").addEventListener("click", () => void backupJob(api.resetBackupFolder(), "Using the default backup folder."));
+$("btn-bk-now").addEventListener("click", () => void backupJob(api.backupNow(), "Backup done."));
+$("btn-bk-restore").addEventListener("click", () => void restoreFromBackup());
+$("btn-help").addEventListener("click", () => void api.openHelp());
+$("btn-about").addEventListener("click", () => void api.openAbout());
+void api.getBackupInfo().then(renderBackup);
+void api.onBackupChanged(() => void api.getBackupInfo().then(renderBackup));
 
 suppressBrowserMenu();
 escToClose();
@@ -299,7 +350,10 @@ $("btn-empty").addEventListener("click", () => {
 });
 $("confirm-no").addEventListener("click", endDelete);
 document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && e.key.toLowerCase() === "n") {
+  if (e.key === "F1") {
+    e.preventDefault();
+    void api.openHelp();
+  } else if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
     void createNote();
   } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
@@ -308,7 +362,7 @@ document.addEventListener("keydown", (e) => {
     search.select();
   }
 });
-void refresh();
+void refresh().then(() => revealWhenReady());
 void api.onNotesChanged(() => void refresh());
 void api.getSettings().then(render);
 void api.onSettingsChanged(render);

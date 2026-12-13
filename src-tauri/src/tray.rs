@@ -30,6 +30,7 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
         s.context_menu_enabled,
         None::<&str>,
     )?;
+    let help = MenuItem::with_id(app, "help", "Help", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "about", "About Memory Notes", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
@@ -37,7 +38,7 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &new_note, &list, &sep1, &autostart, &ctx, &sep2, &about, &quit,
+            &new_note, &list, &sep1, &autostart, &ctx, &sep2, &help, &about, &quit,
         ],
     )?;
 
@@ -70,6 +71,7 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
                     Ok(())
                 }
                 "list" => ui::show_main(app),
+                "help" => ui::show_help(app),
                 "about" => {
                     let a = app.clone();
                     tauri::async_runtime::spawn(async move {

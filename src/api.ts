@@ -16,6 +16,19 @@ export interface Settings {
   contextMenuEnabled: boolean;
   autostartEnabled: boolean;
   firstRunDone: boolean;
+  backupEnabled: boolean;
+  backupPath: string;
+}
+
+export interface BackupInfo {
+  enabled: boolean;
+  /** The folder in use. */
+  path: string;
+  /** False while the default folder is in use. */
+  custom: boolean;
+  /** Unix ms of the last backup check; 0 when none yet. */
+  lastBackup: number;
+  error: string;
 }
 
 export type NoteKind = "desktop" | "folder";
@@ -86,12 +99,24 @@ export const restoreNote = (id: string): Promise<void> => invoke("restore_note",
 export const purgeNote = (id: string): Promise<void> => invoke("purge_note", { id });
 export const emptyTrash = (): Promise<void> => invoke("empty_trash");
 export const openAbout = (): Promise<void> => invoke("open_about");
+export const openHelp = (): Promise<void> => invoke("open_help");
+export const getBackupInfo = (): Promise<BackupInfo> => invoke("get_backup_info");
+export const setBackupEnabled = (enabled: boolean): Promise<BackupInfo> =>
+  invoke("set_backup_enabled", { enabled });
+export const chooseBackupFolder = (): Promise<BackupInfo> => invoke("choose_backup_folder");
+export const resetBackupFolder = (): Promise<BackupInfo> => invoke("reset_backup_folder");
+export const backupNow = (): Promise<BackupInfo> => invoke("backup_now");
+/** Brings back notes from a backup file; resolves to how many were added or updated. */
+export const restoreBackup = (): Promise<number> => invoke("restore_backup");
 export const showNotesList = (): Promise<void> => invoke("show_notes_list");
 export const openLink = (kind: LinkKind): Promise<void> => invoke("open_link", { kind });
 export const quitApp = (): Promise<void> => invoke("quit_app");
 
 export const onSettingsChanged = (cb: (s: Settings) => void): Promise<UnlistenFn> =>
   listen<Settings>("settings-changed", (e) => cb(e.payload));
+
+export const onBackupChanged = (cb: () => void): Promise<UnlistenFn> =>
+  listen("backup-changed", () => cb());
 
 export const onNotesChanged = (cb: () => void): Promise<UnlistenFn> =>
   listen("notes-changed", () => cb());

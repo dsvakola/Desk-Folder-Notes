@@ -184,3 +184,49 @@ html:has(.pane), body.pane { height: 100%; margin: 0; }
 .strip u { text-decoration: underline; }
 .strip s { text-decoration: line-through; }
 .strips-fill { flex: 1 0 24px; cursor: text; }
+
+/* Toolbar icons (Help ?, About i) */
+.toolbar-actions { display: flex; align-items: center; gap: 6px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.icon-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn svg .dot { fill: currentColor; stroke-width: 1.4; }
+.icon-btn:hover { color: var(--accent); background: var(--bg); border-color: var(--line); }
+.btn.small { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+
+/* Backup section of the notes list */
+.backup { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+.backup-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.backup-last { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: right; }
+.backup-last.error { color: #c42b1c; }
+.backup-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.backup-label { color: var(--muted); font-size: 13px; flex: none; }
+.backup-path { flex: 1; min-width: 0; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.backup-row .btn[hidden], .backup-row [hidden] { display: none; }
+
+/* About additions */
+.about-points { margin: 0 0 14px; padding: 0 0 0 20px; text-align: left; line-height: 1.5; }
+.about-copy { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.about-buttons { display: flex; gap: 8px; margin-top: auto; }
+.about-buttons .btn { min-width: 88px; justify-content: center; }
+.about-buttons .about-ok { margin-top: 0; }
+
+/* Help window */
+body.help { display: flex; flex-direction: column; height: 100vh; }
+.help-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.help-head h1 { margin: 0; font-size: 1.2rem; font-weight: 600; }
+.help-wrap { flex: 1; min-height: 0; display: flex; }
+.help-toc { flex: none; width: 210px; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
+.help-toc a { padding: 6px 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.help-toc a:hover { background: var(--bg); color: var(--accent); }
+.help-body { flex: 1; min-width: 0; overflow: auto; padding: 8px 28px 28px; line-height: 1.55; user-select: text; outline: none; }
+.help-body h2 { margin: 26px 0 8px; padding-bottom: 4px; font-size: 1.25rem; border-bottom: 1px solid var(--line); }
+.help-body h3 { margin: 16px 0 4px; font-size: 1rem; }
+.help-body p, .help-body ul { margin: 6px 0; }
+.help-body ul { padding-left: 22px; }
+.help-body li { margin: 3px 0; }
+.help-body a { color: var(--accent); }
+.help-body code { padding: 1px 5px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); font-size: 0.9em; }
+.help-body table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+.help-body th, .help-body td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.help-body th { color: var(--muted); font-weight: 600; }
+@media (max-width: 600px) { .help-toc { display: none; } }

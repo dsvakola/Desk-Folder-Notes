@@ -134,22 +134,34 @@ impl NoteStore {
         let Ok(text) = fs::read_to_string(&path) else {
             return Self::default();
         };
-        match serde_json::from_str::<NotesFile>(&text) {
-            Ok(f) => Self { notes: f.notes },
-            Err(_) => {
+        match Self::parse(&text) {
+            Some(s) => s,
+            None => {
                 let _ = fs::rename(&path, dir.join(format!("{FILE_NAME}.bad")));
                 Self::default()
             }
         }
     }
 
-    pub fn save(&self, dir: &Path) -> AppResult<()> {
+    /// Reads notes from JSON text; `None` when it is not a notes file.
+    pub fn parse(text: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        v.get("notes")?.as_array()?;
+        let f: NotesFile = serde_json::from_value(v).ok()?;
+        Some(Self { notes: f.notes })
+    }
+
+    /// The notes as the JSON bytes written to notes.json and to backups.
+    pub fn to_bytes(&self) -> AppResult<Vec<u8>> {
         let file = NotesFile {
             version: 1,
             notes: self.notes.clone(),
         };
-        let json = serde_json::to_vec_pretty(&file)?;
-        write_atomic(&dir.join(FILE_NAME), &json)
+        Ok(serde_json::to_vec_pretty(&file)?)
+    }
+
+    pub fn save(&self, dir: &Path) -> AppResult<()> {
+        write_atomic(&dir.join(FILE_NAME), &self.to_bytes()?)
     }
 
     pub fn get(&self, id: &str) -> Option<&Note> {

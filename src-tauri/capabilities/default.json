@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Least-privilege access for the Memory Notes windows",
-  "windows": ["main", "about", "note-*", "pane-*"],
+  "windows": ["main", "about", "help", "note-*", "pane-*"],
   "permissions": [
     "core:app:allow-version",
     "core:event:allow-listen",

@@ -1,5 +1,7 @@
 //! Memory Notes: offline sticky notes for the Windows desktop and Explorer folders.
 
+mod autosave;
+mod backup;
 mod cli;
 mod commands;
 mod context_menu;
@@ -64,12 +66,23 @@ fn apply_startup_settings(app: &AppHandle) {
 }
 
 /// Saves changed notes in the background, so typing and dragging never wait for the disk.
+/// Also makes the start-up backup, and a backup every few minutes while notes change.
 fn start_note_saver(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
+        const TICK_MS: u64 = 700;
+        const STARTUP_BACKUP: u64 = 30_000 / TICK_MS;
+        const EVERY: u64 = 5 * 60_000 / TICK_MS;
+        let mut ticks: u64 = 0;
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::thread::sleep(std::time::Duration::from_millis(TICK_MS));
             app.state::<AppState>().flush_notes();
+            ticks += 1;
+            if ticks == STARTUP_BACKUP {
+                autosave::auto(&app);
+            } else if ticks.is_multiple_of(EVERY) {
+                autosave::periodic(&app);
+            }
         }
     });
 }
@@ -96,17 +109,22 @@ pub fn run() {
             Some(vec![cli::ARG_AUTOSTART]),
         ))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(AppState::new(data_dir));
             let handle = app.handle().clone();
+            // The tray icon comes first; everything else follows in the background.
             tray::create(&handle)?;
-            apply_startup_settings(&handle);
-            start_note_saver(&handle);
-            explorer::start(handle.clone());
-            // Bring back the desktop notes that were on screen last time.
-            let restore = handle.clone();
-            tauri::async_runtime::spawn(async move { ui::restore_notes(&restore) });
+            let later = handle.clone();
+            std::thread::spawn(move || {
+                apply_startup_settings(&later);
+                start_note_saver(&later);
+                autosave::watch_session_end(later.clone());
+                explorer::start(later.clone());
+                // Bring back the desktop notes that were on screen last time.
+                ui::restore_notes(&later);
+            });
             let args: Vec<String> = std::env::args().collect();
             // Autostart stays quietly in the tray; a start by the user opens the list.
             handle_action(&handle, cli::parse(&args));
@@ -119,9 +137,9 @@ pub fn run() {
             {
                 ui::record_geometry(window.app_handle(), window.label());
             }
-            // Closing the notes list or About only hides it; the app lives in the tray.
+            // Closing the notes list, About or Help only hides it; the app lives in the tray.
             if let WindowEvent::CloseRequested { api, .. } = event
-                && (window.label() == ui::MAIN || window.label() == ui::ABOUT)
+                && matches!(window.label(), ui::MAIN | ui::ABOUT | ui::HELP)
             {
                 api.prevent_close();
                 let _ = window.hide();
@@ -149,6 +167,13 @@ pub fn run() {
             commands::purge_note,
             commands::empty_trash,
             commands::open_about,
+            commands::open_help,
+            commands::get_backup_info,
+            commands::set_backup_enabled,
+            commands::choose_backup_folder,
+            commands::reset_backup_folder,
+            commands::backup_now,
+            commands::restore_backup,
             commands::show_notes_list,
             commands::open_link,
             commands::quit_app,
@@ -158,9 +183,18 @@ pub fn run() {
     match result {
         Ok(app) => app.run(|app, event| {
             // Whatever the way out, the notes are written before the program ends.
-            if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<AppState>().flush_notes();
-                explorer::give_back_all();
+            match event {
+                // Without a notes list window open, the last note closing must not end the
+                // program: it lives in the tray until Exit is chosen.
+                tauri::RunEvent::ExitRequested { code, api, .. } if code.is_none() => {
+                    api.prevent_exit();
+                }
+                tauri::RunEvent::Exit => {
+                    app.state::<AppState>().flush_notes();
+                    autosave::auto_blocking(app);
+                    explorer::give_back_all();
+                }
+                _ => {}
             }
         }),
         Err(e) => eprintln!("Memory Notes could not start: {e}"),

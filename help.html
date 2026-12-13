@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Memory Notes Help</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/help.ts"></script>
+  </head>
+  <body class="help">
+    <header class="help-head">
+      <img src="/app-icon.svg" alt="" width="28" height="28" />
+      <h1>Memory Notes Help</h1>
+    </header>
+    <div class="help-wrap">
+      <nav class="help-toc" aria-label="Contents">
+        <a href="#start">Getting started</a>
+        <a href="#desktop">Desktop notes</a>
+        <a href="#explorer">Notes beside Explorer folders</a>
+        <a href="#list">The notes list</a>
+        <a href="#backup">Backup and restore</a>
+        <a href="#settings">Settings</a>
+        <a href="#keys">Keyboard shortcuts</a>
+        <a href="#tips">Tips and answers</a>
+      </nav>
+      <main class="help-body" id="help-body" tabindex="0">
+        <section id="start">
+          <h2>Getting started</h2>
+          <p>Memory Notes keeps sticky notes in two places: <b>on the desktop</b> and <b>beside any folder window in Windows Explorer</b>. It works completely offline. There is no account, no sign-in and no internet connection.</p>
+          <p>The program lives in the system tray (the small icons at the right end of the taskbar) and has no taskbar button. It starts by itself when you sign in to Windows, so your notes are waiting for you. If the icon is hidden, click the small arrow ^ in the tray to find it.</p>
+          <ul>
+            <li><b>Left-click</b> the tray icon to open the notes list.</li>
+            <li><b>Right-click</b> the tray icon for New Memory Note, Notes list, settings, Help, About and Exit.</li>
+            <li><b>Right-click the desktop or the empty background of any folder</b> and choose <b>New Memory Note</b>. On Windows 11 it is under <b>Show more options</b>.</li>
+          </ul>
+        </section>
+
+        <section id="desktop">
+          <h2>Desktop notes</h2>
+          <h3>Make a note</h3>
+          <p>Right-click an empty place on the desktop and choose <b>New Memory Note</b>, or choose it from the tray menu, or click <b>New note</b> in the notes list. The note opens ready to type.</p>
+          <h3>The note window</h3>
+          <ul>
+            <li>The darker bar at the top holds three buttons: <b>+</b> (left) makes another note next to this one, <b>…</b> (right) opens the note menu, and <b>×</b> hides the note.</li>
+            <li>When you click another window, the bar stays but its buttons hide, so the note stays tidy.</li>
+            <li><b>Move</b> a note by dragging its top bar. <b>Resize</b> it by dragging an edge or corner. Memory Notes remembers the place and size.</li>
+            <li>A note you are not using drops behind other windows but stays above the desktop icons, so it never covers your work.</li>
+          </ul>
+          <h3>The note menu (…)</h3>
+          <ul>
+            <li><b>Colours</b>: choose one of seven colours (yellow, green, pink, purple, blue, grey, charcoal).</li>
+            <li><b>Notes list</b>: opens the list of all your notes.</li>
+            <li><b>Delete</b> (red bin): moves the note to Recently deleted. You can bring it back for 30 days.</li>
+          </ul>
+          <h3>Closing and coming back</h3>
+          <p><b>×</b> only hides a note. It stays saved, and you can show it again by double-clicking it in the notes list. Notes that were on the screen come back by themselves, in the same place, when Windows starts. A note whose monitor is gone moves onto a screen you can see.</p>
+          <h3>Formatting</h3>
+          <p>Select text, then press the keys below or right-click for the menu: bold, italic, underline, strikethrough, bulleted and numbered lists. See <a href="#keys">Keyboard shortcuts</a>.</p>
+        </section>
+
+        <section id="explorer">
+          <h2>Notes beside Explorer folders</h2>
+          <p>Every folder can have its own notes. They appear in a <b>notes pane</b> along the right edge of that folder's Explorer window, from top to bottom, with no background of its own.</p>
+          <h3>Make the first note of a folder</h3>
+          <p>Open the folder, right-click an empty place in it and choose <b>New Memory Note</b> (Windows 11: <b>Show more options</b> first). The pane opens at the right edge with a blank note ready to type.</p>
+          <h3>Typing and adding notes</h3>
+          <ul>
+            <li>Click a note and type. <b>Enter</b> starts a new line inside the same note.</li>
+            <li><b>Ctrl+Enter</b> starts a <b>new note below</b>, in the next colour. Each note is a strip with a coloured bar on its left.</li>
+            <li>Right-click a note for Cut, Copy, Paste, formatting, <b>New note below</b>, <b>Colour</b> and <b>Delete note</b>.</li>
+            <li>A note you empty completely is removed by itself.</li>
+          </ul>
+          <h3>How the pane behaves</h3>
+          <ul>
+            <li>It follows its Explorer window when you move it, resize it, minimise it, or switch to another tab.</li>
+            <li>A folder <b>without notes shows no pane</b>. Each folder shows only its own notes.</li>
+            <li>When you close the folder and open it again, or sign in again, its notes are back.</li>
+            <li>If there is no room beside the window (for example when it is maximised), Explorer is made a little narrower to make room, and given back its size when the pane closes.</li>
+          </ul>
+          <h3>Removing notes</h3>
+          <p>Right-click the note and choose <b>Delete note</b>. It goes to Recently deleted in the notes list, where you can restore it for 30 days.</p>
+        </section>
+
+        <section id="list">
+          <h2>The notes list</h2>
+          <p>Open it with a left-click on the tray icon. It shows every note, newest first, with its folder (or Desktop) and time.</p>
+          <ul>
+            <li><b>Search</b> (Ctrl+F): type words; only notes that contain all of them are shown.</li>
+            <li><b>Double-click</b> a note, or press Enter, to show it. A folder note opens its folder.</li>
+            <li>Right-click a note to open or delete it.</li>
+            <li><b>Recently deleted</b>: deleted notes wait here for 30 days. Right-click to <b>Restore</b> or <b>Delete permanently</b>, or use <b>Empty</b> to remove them all for good.</li>
+          </ul>
+        </section>
+
+        <section id="backup">
+          <h2>Backup and restore</h2>
+          <p>Memory Notes copies all your notes to a <b>backup folder</b> so a lost or damaged computer does not lose them. Backups are plain files named <code>MemoryNotes_Backup_date_time.json</code>. The 30 newest are kept; older ones are removed from that folder automatically.</p>
+          <h3>When a backup is made</h3>
+          <ul>
+            <li>whenever you <b>add a new note</b>, on the desktop or in an Explorer folder;</li>
+            <li>when you <b>sign out, restart or shut down</b> Windows, and when you choose Exit;</li>
+            <li>a little after the program starts, and every few minutes while your notes change;</li>
+            <li>whenever you press <b>Back up now</b>.</li>
+          </ul>
+          <p>If nothing changed since the last backup, no new file is made.</p>
+          <h3>Choose the backup folder</h3>
+          <p>In the notes list, find <b>Backup</b> at the bottom. Press <b>Change…</b> and pick any folder, for example a folder on another drive, a USB disk or a synced cloud folder. <b>Default</b> returns to <i>Documents\Memory Notes Backup</i>. The switch <b>Automatic backup</b> turns the automatic copies on or off.</p>
+          <h3>Restore</h3>
+          <p>Press <b>Restore…</b> and choose a backup file. Notes that are missing are brought back (restored desktop notes wait in the notes list; open them with a double-click), and notes that are newer in the backup replace the older copy. Your other notes are never removed. Your current notes are backed up first.</p>
+          <p>To move your notes to a new computer, copy a backup file there, install Memory Notes and use <b>Restore…</b>.</p>
+        </section>
+
+        <section id="settings">
+          <h2>Settings</h2>
+          <ul>
+            <li><b>Start with Windows</b>: starts Memory Notes quietly in the tray when you sign in, and brings your desktop notes back.</li>
+            <li><b>Show in right-click menu</b>: adds or removes <b>New Memory Note</b> in the desktop and folder menus.</li>
+            <li><b>Automatic backup</b> and the backup folder: see <a href="#backup">Backup and restore</a>.</li>
+          </ul>
+          <p>The first two are also in the tray menu. Your settings and notes are stored in your own Windows profile; nothing is sent anywhere.</p>
+        </section>
+
+        <section id="keys">
+          <h2>Keyboard shortcuts</h2>
+          <table>
+            <tr><th>Keys</th><th>What it does</th></tr>
+            <tr><td>Ctrl+B / Ctrl+I / Ctrl+U</td><td>Bold, italic, underline</td></tr>
+            <tr><td>Ctrl+T</td><td>Strikethrough</td></tr>
+            <tr><td>Ctrl+Shift+L</td><td>Bulleted list (desktop notes)</td></tr>
+            <tr><td>Ctrl+Shift+7</td><td>Numbered list (desktop notes)</td></tr>
+            <tr><td>Ctrl+Enter</td><td>New note below (Explorer pane)</td></tr>
+            <tr><td>Enter</td><td>New line inside a note</td></tr>
+            <tr><td>Ctrl+N</td><td>New desktop note (notes list)</td></tr>
+            <tr><td>Ctrl+F</td><td>Search (notes list)</td></tr>
+            <tr><td>F1</td><td>Open this Help (notes list)</td></tr>
+            <tr><td>Esc</td><td>Close Help, About and the notes list</td></tr>
+          </table>
+        </section>
+
+        <section id="tips">
+          <h2>Tips and answers</h2>
+          <h3>I cannot find <i>New Memory Note</i> when I right-click.</h3>
+          <p>On Windows 11 choose <b>Show more options</b> first. Also check that <b>Show in right-click menu</b> is switched on in the tray menu.</p>
+          <h3>The tray icon is missing.</h3>
+          <p>Click the ^ arrow in the tray. To keep the icon visible, drag it onto the taskbar. If the program is not running, start Memory Notes from the Start menu.</p>
+          <h3>My folder shows no pane.</h3>
+          <p>A folder shows a pane only when it has notes. Right-click inside the folder and choose <b>New Memory Note</b>.</p>
+          <h3>Where are my notes stored?</h3>
+          <p>On this computer, in your Windows profile (<i>%APPDATA%\com.vidyasagaracademy.memory-notes</i>). Uninstalling does not delete your backup folder.</p>
+          <h3>I deleted a note by mistake.</h3>
+          <p>Open the notes list, go to <b>Recently deleted</b>, right-click the note and choose <b>Restore</b>. Notes stay there for 30 days.</p>
+          <h3>More help</h3>
+          <p>Write to <a href="#" id="lnk-mail">softinquiry@vsa.edu.in</a> or visit <a href="#" id="lnk-web">https://vsa.edu.in/software/</a>.</p>
+        </section>
+      </main>
+    </div>
+    <footer id="status"></footer>
+  </body>
+</html>
