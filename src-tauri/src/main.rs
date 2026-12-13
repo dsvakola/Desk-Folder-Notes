@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    memory_notes_lib::run()
+    desk_folder_notes_lib::run()
 }

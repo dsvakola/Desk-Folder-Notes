@@ -158,7 +158,7 @@ pub fn watch_session_end(app: AppHandle) {
             let Ok(module) = GetModuleHandleW(None) else {
                 return;
             };
-            let class = w!("MemoryNotesSessionWatcher");
+            let class = w!("DeskFolderNotesSessionWatcher");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc),
                 hInstance: module.into(),
@@ -172,7 +172,7 @@ pub fn watch_session_end(app: AppHandle) {
             let Ok(_win) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("Memory Notes"),
+                w!("Desk & Folder Notes"),
                 WS_POPUP,
                 0,
                 0,

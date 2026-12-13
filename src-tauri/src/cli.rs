@@ -13,17 +13,23 @@ pub enum Action {
     None,
     /// Started by Windows at sign-in.
     Autostart,
-    /// "New Memory Note" from a right-click menu.
+    /// "New Desk & Folder Note" from a right-click menu.
     NewNote(NoteTarget),
+    /// Close the running program (used by the uninstaller).
+    Quit,
 }
 
 pub const ARG_NEW_NOTE: &str = "--new-note";
 pub const ARG_DESKTOP: &str = "--desktop";
 pub const ARG_AUTOSTART: &str = "--autostart";
+pub const ARG_QUIT: &str = "--quit";
 
 /// Parses the process arguments. The first item is the program path.
 pub fn parse<S: AsRef<str>>(args: &[S]) -> Action {
     let args: Vec<&str> = args.iter().skip(1).map(|a| a.as_ref()).collect();
+    if args.contains(&ARG_QUIT) {
+        return Action::Quit;
+    }
     if let Some(i) = args.iter().position(|a| *a == ARG_NEW_NOTE) {
         return match args.get(i + 1).map(|s| s.trim()) {
             Some(ARG_DESKTOP) | None | Some("") => Action::NewNote(NoteTarget::Desktop),
@@ -62,6 +68,11 @@ mod tests {
     #[test]
     fn no_args() {
         assert_eq!(parse(&["app.exe"]), Action::None);
+    }
+
+    #[test]
+    fn quit() {
+        assert_eq!(parse(&["app.exe", "--quit"]), Action::Quit);
     }
 
     #[test]

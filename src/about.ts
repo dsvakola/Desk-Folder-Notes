@@ -31,7 +31,7 @@ async function fitWindow(): Promise<void> {
   body.style.flex = "";
   const room = Math.floor(window.screen.availHeight * 0.95);
   const win = getCurrentWindow();
-  await win.setSize(new LogicalSize(Math.max(window.innerWidth, 460), Math.min(Math.max(need + 2, 380), room)));
+  await win.setSize(new LogicalSize(Math.max(window.innerWidth, 540), Math.min(Math.max(need + 2, 380), room)));
   await win.center();
 }
 

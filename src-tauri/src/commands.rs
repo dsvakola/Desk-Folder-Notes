@@ -36,7 +36,7 @@ pub struct AppInfo {
 pub fn get_app_info(app: AppHandle) -> AppInfo {
     let info = app.package_info();
     AppInfo {
-        name: "Memory Notes".into(),
+        name: "Desk & Folder Notes".into(),
         version: info.version.to_string(),
         publisher: "Vidyasagar Academy".into(),
         developers: "Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar".into(),
@@ -269,7 +269,7 @@ pub async fn choose_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
     Ok(autosave::info(&app))
 }
 
-/// Goes back to the default backup folder (Documents\Memory Notes Backup).
+/// Goes back to the default backup folder (Documents\Desk and Folder Notes Backup).
 #[tauri::command]
 pub fn reset_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
     update_settings(&app, |s| s.backup_path.clear())?;
@@ -292,7 +292,7 @@ pub async fn restore_backup(app: AppHandle) -> AppResult<usize> {
         .dialog()
         .file()
         .set_title("Choose a backup to restore")
-        .add_filter("Memory Notes backup", &["json"]);
+        .add_filter("Desk & Folder Notes backup", &["json"]);
     if start.is_dir() {
         dlg = dlg.set_directory(&start);
     }
@@ -354,7 +354,7 @@ fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) -> AppResult<
 
 pub fn apply_context_menu(app: &AppHandle, enabled: bool) -> AppResult<Settings> {
     if enabled {
-        context_menu::register(&std::env::current_exe()?)?;
+        context_menu::register(&crate::package::launch_exe()?)?;
     } else {
         context_menu::unregister()?;
     }
@@ -373,11 +373,11 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) -> AppResult<Settings> {
     update_settings(app, |s| s.autostart_enabled = enabled)
 }
 
-/// Starts Memory Notes at sign-in: through a log-on task (immediate) when Windows allows it,
+/// Starts the program at sign-in: through a log-on task (immediate) when Windows allows it,
 /// otherwise through the Run entry (Windows starts those a few seconds late).
 pub fn enable_startup(app: &AppHandle) {
     let al = app.autolaunch();
-    let task = std::env::current_exe()
+    let task = crate::package::launch_exe()
         .map(|exe| crate::startup::set_logon_task(&exe, crate::cli::ARG_AUTOSTART))
         .unwrap_or(false);
     if task {

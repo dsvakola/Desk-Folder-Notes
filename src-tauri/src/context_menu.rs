@@ -1,13 +1,19 @@
-//! "New Memory Note" entries on the desktop and folder-background right-click menus.
+//! "New Desk & Folder Note" entries on the desktop and folder-background right-click menus.
 //! Written under HKEY_CURRENT_USER only, so no administrator rights are needed.
 //! On Windows 11 these appear under "Show more options" (the classic menu).
 
 use crate::error::AppResult;
 use std::path::Path;
 
-pub const MENU_TEXT: &str = "New Memory Note";
-pub const DESKTOP_KEY: &str = r"Software\Classes\DesktopBackground\Shell\MemoryNotes";
-pub const FOLDER_KEY: &str = r"Software\Classes\Directory\Background\shell\MemoryNotes";
+/// The doubled ampersand shows as one in a Windows menu (a single one marks a shortcut key).
+pub const MENU_TEXT: &str = "New Desk && Folder Note";
+pub const DESKTOP_KEY: &str = r"Software\Classes\DesktopBackground\Shell\DeskFolderNotes";
+pub const FOLDER_KEY: &str = r"Software\Classes\Directory\Background\shell\DeskFolderNotes";
+/// Entries made by the program's earlier name, removed when found.
+const LEGACY_KEYS: [&str; 2] = [
+    r"Software\Classes\DesktopBackground\Shell\MemoryNotes",
+    r"Software\Classes\Directory\Background\shell\MemoryNotes",
+];
 
 /// One registry value: key path under HKCU, value name ("" = default) and text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,8 +102,17 @@ mod imp {
     }
 
     pub fn unregister() -> AppResult<()> {
-        for key in [DESKTOP_KEY, FOLDER_KEY] {
-            let k = HSTRING::from(key);
+        delete_keys(&[DESKTOP_KEY, FOLDER_KEY])
+    }
+
+    /// Removes the entries of the earlier program name.
+    pub fn remove_legacy() {
+        let _ = delete_keys(&LEGACY_KEYS);
+    }
+
+    fn delete_keys(keys: &[&str]) -> AppResult<()> {
+        for key in keys {
+            let k = HSTRING::from(*key);
             // SAFETY: HSTRING stays alive for the call.
             let rc = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) };
             if rc.is_err() && rc != ERROR_FILE_NOT_FOUND {
@@ -120,9 +135,10 @@ mod imp {
     pub fn unregister() -> AppResult<()> {
         Ok(())
     }
+    pub fn remove_legacy() {}
 }
 
-pub use imp::{register, unregister};
+pub use imp::{register, remove_legacy, unregister};
 
 #[cfg(test)]
 mod tests {
@@ -131,7 +147,7 @@ mod tests {
 
     #[test]
     fn commands_quote_the_program_and_folder() {
-        let exe = PathBuf::from(r"C:\Program Files\Memory Notes\MemoryNotes.exe");
+        let exe = PathBuf::from(r"C:\Program Files\Desk and Folder Notes\DeskFolderNotes.exe");
         let e = entries(&exe);
         let desk = e
             .iter()
@@ -139,7 +155,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             desk.data,
-            r#""C:\Program Files\Memory Notes\MemoryNotes.exe" --new-note --desktop"#
+            r#""C:\Program Files\Desk and Folder Notes\DeskFolderNotes.exe" --new-note --desktop"#
         );
         let folder = e
             .iter()
@@ -147,7 +163,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             folder.data,
-            r#""C:\Program Files\Memory Notes\MemoryNotes.exe" --new-note "%V""#
+            r#""C:\Program Files\Desk and Folder Notes\DeskFolderNotes.exe" --new-note "%V""#
         );
     }
 
@@ -171,6 +187,8 @@ mod tests {
     fn keys_are_under_current_user_classes() {
         assert!(DESKTOP_KEY.starts_with(r"Software\Classes\"));
         assert!(FOLDER_KEY.starts_with(r"Software\Classes\"));
-        assert!(DESKTOP_KEY.ends_with("MemoryNotes") && FOLDER_KEY.ends_with("MemoryNotes"));
+        assert!(
+            DESKTOP_KEY.ends_with("DeskFolderNotes") && FOLDER_KEY.ends_with("DeskFolderNotes")
+        );
     }
 }

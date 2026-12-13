@@ -11,15 +11,15 @@ pub const FILE_NAME: &str = "settings.json";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// "New Memory Note" entry on the desktop and folder right-click menus.
+    /// "New Desk & Folder Note" entry on the desktop and folder right-click menus.
     pub context_menu_enabled: bool,
-    /// Start Memory Notes when the user signs in to Windows.
+    /// Start the program when the user signs in to Windows.
     pub autostart_enabled: bool,
     /// Set once the first-run defaults have been applied.
     pub first_run_done: bool,
     /// Copy the notes to the backup folder automatically.
     pub backup_enabled: bool,
-    /// Backup folder chosen by the user; empty means Documents\Memory Notes Backup.
+    /// Backup folder chosen by the user; empty means Documents\Desk and Folder Notes Backup.
     pub backup_path: String,
 }
 

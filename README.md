@@ -1,8 +1,10 @@
-# Memory Notes
+# Desk & Folder Notes
 
 Offline sticky notes for Windows: on the desktop, and in a notes pane beside Explorer folder windows.
 
-- **Version:** 0.5.4
+_Earlier versions were called "Memory Notes". Notes and settings are brought over automatically on the first start._
+
+- **Version:** 1.0.0
 - **Developed by:** Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
 - **Website:** https://vsa.edu.in/software/
 - **Email:** softinquiry@vsa.edu.in
@@ -14,7 +16,7 @@ Desktop and tray:
 
 - Lives in the system tray, with no taskbar button. Only one copy runs at a time.
 - Starts with Windows (can be turned off from the tray or the Notes list).
-- **New Memory Note** on the right-click menu of the desktop and of any folder background.
+- **New Desk & Folder Note** on the right-click menu of the desktop and of any folder background.
   On Windows 11 it is under **Show more options**. Installed per user, no administrator rights needed.
 - Desktop notes with saved text (bold, italic, underline, strikethrough, bulleted and numbered lists),
   seven colours, size and position. Open notes come back where they were when the app starts or you
@@ -25,7 +27,7 @@ Desktop and tray:
 
 Backup:
 
-- All notes are copied to a backup folder the user chooses (default: Documents\Memory Notes Backup),
+- All notes are copied to a backup folder the user chooses (default: Documents\Desk and Folder Notes Backup),
   as dated JSON files; the 30 newest are kept, and nothing is written when nothing changed.
 - Automatic backup when a note is added (desktop or Explorer), when Windows signs out, restarts or
   shuts down, when the program exits, shortly after it starts, and every few minutes while notes change.
@@ -34,7 +36,7 @@ Backup:
 
 Explorer notes pane:
 
-- Choose **New Memory Note** on a folder background and a transparent pane opens at the right edge
+- Choose **New Desk & Folder Note** on a folder background and a transparent pane opens at the right edge
   of that Explorer window, full height. The folder's notes are shown in it as white strips, each
   with a coloured bar on the left.
 - Click and type. **Enter** starts a new line; **Ctrl+Enter** starts a new note below in the next colour.
@@ -52,7 +54,7 @@ The full requirements are in [docs/requirements.md](docs/requirements.md).
 
 ## Privacy
 
-Memory Notes is completely offline: no account, no sign-in, no network access.
+Desk & Folder Notes is completely offline: no account, no sign-in, no network access.
 See [privacy-policy.md](privacy-policy.md).
 
 ## Building from source
@@ -61,6 +63,8 @@ Requirements: Windows 10/11, Rust (stable, MSVC), Node.js with pnpm (`corepack e
 
 - Development: `pnpm install`, then `pnpm tauri dev`
 - Release: double-click `build-release.bat`. The `Release` folder then holds
-  `MemoryNotes_<version>_Setup.exe` (installer) and `MemoryNotes_<version>_Portable.exe`.
+  `DeskFolderNotes_<version>_Setup.exe` (installer) and `DeskFolderNotes_<version>_Portable.exe`.
+- Microsoft Store: after `build-release.bat`, double-click `build-msix.bat`. It adds
+  `DeskFolderNotes_<version>_x64.msix` to `Release`. See [docs/store-submission.md](docs/store-submission.md).
 
 Built with Tauri v2, Rust and TypeScript.

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Memory Notes</title>
+    <title>Desk &amp; Folder Notes</title>
     <link rel="stylesheet" href="/src/styles.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -11,7 +11,7 @@
     <header class="toolbar">
       <h1 class="app-title">
         <img src="/app-icon.svg" alt="" class="title-icon" width="24" height="24" />
-        Memory Notes
+        Desk &amp; Folder Notes
       </h1>
       <div class="toolbar-actions">
         <button id="btn-new" class="btn primary" data-status="Create a new note on the desktop (Ctrl+N)">
@@ -21,7 +21,7 @@
         <button id="btn-help" class="icon-btn" aria-label="Help" title="Help (F1)" data-status="Open the Help guide (F1)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" /><path d="M9.2 9.3a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.4-2.8 4.2" /><circle cx="12" cy="17.6" r="0.6" class="dot" /></svg>
         </button>
-        <button id="btn-about" class="icon-btn" aria-label="About" title="About Memory Notes" data-status="About Memory Notes">
+        <button id="btn-about" class="icon-btn" aria-label="About" title="About Desk &amp; Folder Notes" data-status="About Desk &amp; Folder Notes">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" /><path d="M12 11v6" /><circle cx="12" cy="7.6" r="0.6" class="dot" /></svg>
         </button>
       </div>
@@ -50,7 +50,7 @@
         </svg>
         <p class="empty-title" id="empty-title">No notes yet</p>
         <p class="empty-hint" id="empty-hint">
-          Right-click the desktop or any folder and choose <b>New Memory Note</b>
+          Right-click the desktop or any folder and choose <b>New Desk &amp; Folder Note</b>
           (on Windows 11, under <b>Show more options</b>), or click <b>New note</b>.
         </p>
       </section>
@@ -63,12 +63,12 @@
     </div>
 
     <section class="settings" aria-label="Settings">
-      <label class="switch" data-status="Start Memory Notes when you sign in to Windows">
+      <label class="switch" data-status="Start the program when you sign in to Windows">
         <input type="checkbox" id="chk-autostart" />
         <span class="track"><span class="thumb"></span></span>
         Start with Windows
       </label>
-      <label class="switch" data-status="Show “New Memory Note” when you right-click the desktop or a folder">
+      <label class="switch" data-status="Show “New Desk &amp; Folder Note” when you right-click the desktop or a folder">
         <input type="checkbox" id="chk-ctxmenu" />
         <span class="track"><span class="thumb"></span></span>
         Show in right-click menu
@@ -88,7 +88,7 @@
         <span class="backup-label">Folder</span>
         <span class="backup-path" id="backup-path" data-status="The folder that receives the backups"></span>
         <button class="btn small" id="btn-bk-change" data-status="Choose another backup folder">Change…</button>
-        <button class="btn small" id="btn-bk-default" data-status="Go back to the Documents\Memory Notes Backup folder" hidden>Default</button>
+        <button class="btn small" id="btn-bk-default" data-status="Go back to the Documents\Desk and Folder Notes Backup folder" hidden>Default</button>
       </div>
       <div class="backup-row">
         <button class="btn small" id="btn-bk-now" data-status="Make a backup right now">Back up now</button>

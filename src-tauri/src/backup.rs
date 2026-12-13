@@ -9,16 +9,16 @@ use std::path::{Path, PathBuf};
 
 /// Number of backup files kept in the folder; older ones are removed.
 pub const KEEP: usize = 30;
-const PREFIX: &str = "MemoryNotes_Backup_";
+const PREFIX: &str = "DeskFolderNotes_Backup_";
 const EXT: &str = "json";
 
-/// The folder used when the user has not chosen one: Documents\Memory Notes Backup.
+/// The folder used when the user has not chosen one: Documents\Desk and Folder Notes Backup.
 pub fn default_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_default();
-    home.join("Documents").join("Memory Notes Backup")
+    home.join("Documents").join("Desk and Folder Notes Backup")
 }
 
 /// The folder in use: the chosen one, or the default when `chosen` is empty.
@@ -106,7 +106,7 @@ pub fn write(dir: &Path, bytes: &[u8], stamp: &str) -> AppResult<Option<PathBuf>
 /// Checks that `dir` can be created and written to.
 pub fn check_writable(dir: &Path) -> AppResult<()> {
     fs::create_dir_all(dir).map_err(|e| AppError::Other(format!("Cannot use that folder: {e}")))?;
-    let probe = dir.join(".memory-notes-write-test");
+    let probe = dir.join(".desk-folder-notes-write-test");
     fs::write(&probe, b"ok")
         .map_err(|e| AppError::Other(format!("Cannot write to that folder: {e}")))?;
     let _ = fs::remove_file(&probe);
@@ -117,7 +117,7 @@ pub fn check_writable(dir: &Path) -> AppResult<()> {
 pub fn read(path: &Path) -> AppResult<NoteStore> {
     let text = fs::read_to_string(path)?;
     NoteStore::parse(&text)
-        .ok_or_else(|| AppError::Other("That file is not a Memory Notes backup.".into()))
+        .ok_or_else(|| AppError::Other("That file is not a Desk & Folder Notes backup.".into()))
 }
 
 /// Adds the notes of `backup` that are missing here, and takes the backup's copy of a note

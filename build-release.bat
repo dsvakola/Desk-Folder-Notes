@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-rem Memory Notes - build the installer and portable EXE into the Release folder.
+rem Desk & Folder Notes - build the installer and portable EXE into the Release folder.
 rem Double-click to run. Requires: Rust (MSVC), Node.js with pnpm (corepack enable).
 
 cd /d "%~dp0"
-set "APP=MemoryNotes"
+set "APP=DeskFolderNotes"
 
 for /f "tokens=2 delims=:" %%V in ('findstr /c:"\"version\"" "src-tauri\tauri.conf.json"') do (
   set "VER=%%V"
@@ -38,7 +38,7 @@ if not defined SETUP (
 )
 copy /y "!SETUP!" "Release\%APP%_!VER!_Setup.exe" >nul || goto :fail
 set "EXE=src-tauri\target\release\%APP%.exe"
-if not exist "!EXE!" set "EXE=src-tauri\target\release\memory-notes.exe"
+if not exist "!EXE!" set "EXE=src-tauri\target\release\desk-folder-notes.exe"
 copy /y "!EXE!" "Release\%APP%_!VER!_Portable.exe" >nul || goto :fail
 
 rem Keep only the version just built: remove older Setup and Portable files from Release.

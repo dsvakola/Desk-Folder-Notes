@@ -1,4 +1,6 @@
-# Memory Notes: original requirements
+# Desk & Folder Notes: original requirements
+
+_(Written when the program was still called "Memory Notes".)_
 
 _As written by the developers at the start of the project. Development follows the phased plan in the README; versioning starts at 0.0.1._
 

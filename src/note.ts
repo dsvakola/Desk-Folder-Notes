@@ -1,4 +1,4 @@
-// Memory Note window: frameless note with a dark top bar (+, ellipsis, X), colour menu,
+// Note window: frameless note with a dark top bar (+, ellipsis, X), colour menu,
 // formatted text, and automatic saving of text, colour, size and position.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
@@ -186,7 +186,7 @@ async function start(): Promise<void> {
     path = n.path;
     applyColour(n.colour);
     editor.innerHTML = sanitize(n.html);
-    document.title = "Memory Note";
+    document.title = "Desk & Folder Notes";
   } catch {
     applyColour(0);
   }

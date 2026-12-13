@@ -1,4 +1,4 @@
-//! Memory Notes: offline sticky notes for the Windows desktop and Explorer folders.
+//! Desk & Folder Notes: offline sticky notes for the Windows desktop and Explorer folders.
 
 mod autosave;
 mod backup;
@@ -8,7 +8,9 @@ mod context_menu;
 mod error;
 mod explorer;
 mod geometry;
+mod migrate;
 mod notes;
+mod package;
 mod paths;
 mod settings;
 mod startup;
@@ -32,6 +34,11 @@ fn run_action(app: &AppHandle, action: Action) {
         Action::NewNote(target) => ui::new_note(app, target, None),
         // Started by Windows at sign-in: stay quietly in the tray.
         Action::Autostart => Ok(()),
+        // Asked by the uninstaller to close: leave, so the tray icon goes away with the program.
+        Action::Quit => {
+            app.exit(0);
+            Ok(())
+        }
         // Started again by the user: bring up the notes list.
         Action::None => ui::show_main(app),
     };
@@ -47,6 +54,9 @@ fn apply_startup_settings(app: &AppHandle) {
     if cfg!(debug_assertions) {
         return;
     }
+    // Entries and start-up tasks made under the program's earlier name.
+    context_menu::remove_legacy();
+    startup::remove_legacy();
     let s = app.state::<AppState>().settings();
     if !s.first_run_done {
         let _ = commands::apply_autostart(app, s.autostart_enabled);
@@ -58,7 +68,7 @@ fn apply_startup_settings(app: &AppHandle) {
         let _ = settings::save(&state.data_dir, &state.settings());
     } else {
         if s.context_menu_enabled
-            && let Ok(exe) = std::env::current_exe()
+            && let Ok(exe) = package::launch_exe()
         {
             let _ = context_menu::register(&exe);
         }
@@ -116,6 +126,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            // Notes made under the earlier name ("Memory Notes") come along on the first start.
+            migrate::from_earlier_name(&data_dir);
             app.manage(AppState::new(data_dir));
             let handle = app.handle().clone();
             // The tray icon comes first; everything else follows in the background.
@@ -201,6 +213,6 @@ pub fn run() {
                 _ => {}
             }
         }),
-        Err(e) => eprintln!("Memory Notes could not start: {e}"),
+        Err(e) => eprintln!("Desk & Folder Notes could not start: {e}"),
     }
 }

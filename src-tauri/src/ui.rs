@@ -32,7 +32,7 @@ pub fn show_main(app: &AppHandle) -> AppResult<()> {
     tauri::async_runtime::spawn(async move {
         // The page shows the window itself once it has painted.
         let built = WebviewWindowBuilder::new(&app, MAIN, WebviewUrl::App("index.html".into()))
-            .title("Memory Notes")
+            .title("Desk & Folder Notes")
             .inner_size(540.0, 680.0)
             .min_inner_size(420.0, 520.0)
             .skip_taskbar(true)
@@ -55,7 +55,7 @@ pub fn show_help(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     WebviewWindowBuilder::new(app, HELP, WebviewUrl::App("help.html".into()))
-        .title("Memory Notes Help")
+        .title("Desk & Folder Notes Help")
         .inner_size(720.0, 640.0)
         .min_inner_size(480.0, 400.0)
         .skip_taskbar(true)
@@ -73,9 +73,9 @@ pub fn show_about(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     WebviewWindowBuilder::new(app, ABOUT, WebviewUrl::App("about.html".into()))
-        .title("About Memory Notes")
-        .inner_size(460.0, 600.0)
-        .min_inner_size(440.0, 380.0)
+        .title("About Desk & Folder Notes")
+        .inner_size(540.0, 620.0)
+        .min_inner_size(500.0, 380.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -319,7 +319,7 @@ pub fn restore_notes(app: &AppHandle) {
 pub fn build_note_window(app: &AppHandle, note: &Note) -> AppResult<()> {
     let url = format!("note.html?id={}", encode(&note.id));
     let win = WebviewWindowBuilder::new(app, note_label(&note.id), WebviewUrl::App(url.into()))
-        .title("Memory Note")
+        .title("Desk & Folder Notes")
         .decorations(false)
         .transparent(true)
         .shadow(false)

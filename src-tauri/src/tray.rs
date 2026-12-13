@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 pub fn create(app: &AppHandle) -> AppResult<()> {
     let s = app.state::<AppState>().settings();
 
-    let new_note = MenuItem::with_id(app, "new", "New Memory Note", true, None::<&str>)?;
+    let new_note = MenuItem::with_id(app, "new", "New Note", true, None::<&str>)?;
     let list = MenuItem::with_id(app, "list", "Notes list", true, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(
         app,
@@ -31,7 +31,7 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
         None::<&str>,
     )?;
     let help = MenuItem::with_id(app, "help", "Help", true, None::<&str>)?;
-    let about = MenuItem::with_id(app, "about", "About Memory Notes", true, None::<&str>)?;
+    let about = MenuItem::with_id(app, "about", "About", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -56,7 +56,7 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
 
     TrayIconBuilder::with_id("main-tray")
         .icon(icon)
-        .tooltip("Memory Notes")
+        .tooltip("Desk & Folder Notes")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {

@@ -4,7 +4,7 @@
 //! rights. If it cannot be made, the Run entry stays in use.
 
 #[cfg(windows)]
-pub use imp::{remove_logon_task, set_logon_task};
+pub use imp::{remove_legacy, remove_logon_task, set_logon_task};
 
 #[cfg(not(windows))]
 pub fn set_logon_task(_exe: &std::path::Path, _args: &str) -> bool {
@@ -12,6 +12,8 @@ pub fn set_logon_task(_exe: &std::path::Path, _args: &str) -> bool {
 }
 #[cfg(not(windows))]
 pub fn remove_logon_task() {}
+#[cfg(not(windows))]
+pub fn remove_legacy() {}
 
 #[cfg(windows)]
 mod imp {
@@ -28,7 +30,10 @@ mod imp {
     use windows::Win32::System::Variant::VARIANT;
     use windows::core::{BSTR, Result};
 
-    const TASK_NAME: &str = "Memory Notes Start";
+    const TASK_NAME: &str = "Desk and Folder Notes Start";
+    /// Start-up entries made by the program's earlier name.
+    const LEGACY_TASK: &str = "Memory Notes Start";
+    const LEGACY_RUN_VALUE: &str = "Memory Notes";
 
     fn user_name() -> String {
         let name = std::env::var("USERNAME").unwrap_or_default();
@@ -114,7 +119,24 @@ mod imp {
 
     /// Removes the log-on task (nothing happens if there is none).
     pub fn remove_logon_task() {
-        let _ = with_com(|| {
+        delete_task(TASK_NAME);
+    }
+
+    /// Removes the start-up task and Run entry of the earlier program name.
+    pub fn remove_legacy() {
+        delete_task(LEGACY_TASK);
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+        use windows::core::HSTRING;
+        let key = HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Run");
+        let name = HSTRING::from(LEGACY_RUN_VALUE);
+        // SAFETY: both strings stay alive for the call; a missing value is not an error here.
+        unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name);
+        }
+    }
+
+    fn delete_task(name: &'static str) {
+        let _ = with_com(move || {
             // SAFETY: plain Task Scheduler COM calls on this thread.
             unsafe {
                 let svc: ITaskService =
@@ -122,7 +144,7 @@ mod imp {
                 let none = VARIANT::default();
                 svc.Connect(&none, &none, &none, &none)?;
                 let folder = svc.GetFolder(&BSTR::from("\\"))?;
-                folder.DeleteTask(&BSTR::from(TASK_NAME), 0)?;
+                folder.DeleteTask(&BSTR::from(name), 0)?;
                 Ok(())
             }
         });

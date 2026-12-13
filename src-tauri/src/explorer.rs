@@ -882,7 +882,7 @@ pub fn sync_async() {
 
 fn build_pane(app: &AppHandle, label: &str) -> bool {
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("pane.html".into()))
-        .title("Memory Notes pane")
+        .title("Desk & Folder Notes pane")
         .decorations(false)
         .transparent(true)
         .shadow(false)
