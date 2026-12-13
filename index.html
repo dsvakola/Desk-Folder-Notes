@@ -24,6 +24,12 @@
       <input type="search" id="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" spellcheck="false" data-status="Type words to find notes (Ctrl+F)" />
     </div>
 
+    <div class="tabs" role="tablist">
+      <button class="tab active" id="tab-notes" role="tab" aria-selected="true" data-status="Show your notes">Notes</button>
+      <button class="tab" id="tab-trash" role="tab" aria-selected="false" data-status="Show deleted notes, kept for 30 days">Recently deleted</button>
+      <button class="tab-action" id="btn-empty" hidden data-status="Remove every deleted note for good">Empty</button>
+    </div>
+
     <main class="content" id="content">
       <div class="list" id="list" role="listbox" aria-label="Notes" tabindex="0" hidden>
         <div class="list-inner" id="list-inner"></div>

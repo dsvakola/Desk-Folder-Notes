@@ -26,7 +26,8 @@ pub struct AppState {
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
         let s = settings::load(&data_dir);
-        let notes = NoteStore::load(&data_dir);
+        let mut notes = NoteStore::load(&data_dir);
+        notes.purge_old(crate::notes::now_ms());
         Self {
             data_dir,
             settings: Mutex::new(s),

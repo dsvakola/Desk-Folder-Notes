@@ -130,10 +130,45 @@ pub fn set_note_colour(app: AppHandle, id: String, colour: u8) -> AppResult<()> 
 }
 
 /// The notes list, newest first; `query` keeps only notes containing all its words.
+/// With `deleted` it lists Recently deleted instead.
 #[tauri::command]
-pub fn list_notes(app: AppHandle, query: Option<String>) -> AppResult<Vec<NoteSummary>> {
+pub fn list_notes(
+    app: AppHandle,
+    query: Option<String>,
+    deleted: Option<bool>,
+) -> AppResult<Vec<NoteSummary>> {
     let q = query.unwrap_or_default();
-    app.state::<AppState>().read_notes(|s| s.search(&q))
+    let d = deleted.unwrap_or(false);
+    app.state::<AppState>().read_notes(|s| s.search(&q, d))
+}
+
+/// Brings a note back from Recently deleted.
+#[tauri::command]
+pub fn restore_note(app: AppHandle, id: String) -> AppResult<()> {
+    app.state::<AppState>()
+        .edit_notes(|s| s.restore(&id, now_ms()))?;
+    let _ = app.emit(ui::NOTES_CHANGED, ());
+    Ok(())
+}
+
+/// Removes one note from Recently deleted for good.
+#[tauri::command]
+pub fn purge_note(app: AppHandle, id: String) -> AppResult<()> {
+    app.state::<AppState>().edit_notes(|s| {
+        if s.get(&id).is_some_and(|n| n.deleted != 0) {
+            s.remove(&id);
+        }
+    })?;
+    let _ = app.emit(ui::NOTES_CHANGED, ());
+    Ok(())
+}
+
+/// Removes everything in Recently deleted for good.
+#[tauri::command]
+pub fn empty_trash(app: AppHandle) -> AppResult<()> {
+    app.state::<AppState>().edit_notes(|s| s.empty_trash())?;
+    let _ = app.emit(ui::NOTES_CHANGED, ());
+    Ok(())
 }
 
 #[tauri::command]

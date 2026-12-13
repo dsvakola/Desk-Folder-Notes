@@ -13,6 +13,8 @@ pub const FILE_NAME: &str = "notes.json";
 pub const COLOUR_COUNT: u8 = 7;
 pub const DEFAULT_WIDTH: f64 = 320.0;
 pub const DEFAULT_HEIGHT: f64 = 320.0;
+/// Days a deleted note stays in Recently deleted before it is removed for good.
+pub const KEEP_DELETED_DAYS: u64 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,6 +49,8 @@ pub struct Note {
     /// Unix milliseconds.
     pub created: u64,
     pub updated: u64,
+    /// When the note was moved to Recently deleted (unix ms); 0 for a normal note.
+    pub deleted: u64,
 }
 
 impl Default for Note {
@@ -66,6 +70,7 @@ impl Default for Note {
             placed: false,
             created: 0,
             updated: 0,
+            deleted: 0,
         }
     }
 }
@@ -82,6 +87,7 @@ pub struct NoteSummary {
     pub colour: u8,
     pub open: bool,
     pub updated: u64,
+    pub deleted: u64,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -143,19 +149,62 @@ impl NoteStore {
         self.notes.len() != before
     }
 
+    /// Moves a note to Recently deleted. Returns false if there is no such note.
+    pub fn trash(&mut self, id: &str, now: u64) -> bool {
+        match self.get_mut(id) {
+            Some(n) => {
+                n.deleted = now.max(1);
+                n.open = false;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Brings a note back from Recently deleted.
+    pub fn restore(&mut self, id: &str, now: u64) -> bool {
+        match self.get_mut(id) {
+            Some(n) if n.deleted != 0 => {
+                n.deleted = 0;
+                n.updated = now;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Removes notes that have been in Recently deleted longer than the keep period.
+    pub fn purge_old(&mut self, now: u64) -> usize {
+        let limit = KEEP_DELETED_DAYS * 86_400_000;
+        let before = self.notes.len();
+        self.notes
+            .retain(|n| n.deleted == 0 || now.saturating_sub(n.deleted) < limit);
+        before - self.notes.len()
+    }
+
+    /// Removes every note in Recently deleted for good.
+    pub fn empty_trash(&mut self) -> usize {
+        let before = self.notes.len();
+        self.notes.retain(|n| n.deleted == 0);
+        before - self.notes.len()
+    }
+
     /// Notes matching every word of `query` (case-insensitive), newest first.
-    /// An empty query lists all notes.
-    pub fn search(&self, query: &str) -> Vec<NoteSummary> {
+    /// An empty query lists all notes. `deleted` picks Recently deleted instead
+    /// of the normal notes (newest deletion first).
+    pub fn search(&self, query: &str, deleted: bool) -> Vec<NoteSummary> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let mut hits: Vec<&Note> = self
             .notes
             .iter()
+            .filter(|n| (n.deleted != 0) == deleted)
             .filter(|n| {
                 let hay = format!("{} {}", n.text, folder_name(&n.path)).to_lowercase();
                 words.iter().all(|w| hay.contains(w.as_str()))
             })
             .collect();
-        hits.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
+        let key = |n: &Note| if deleted { n.deleted } else { n.updated };
+        hits.sort_by(|a, b| key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id)));
         hits.into_iter().map(summarize).collect()
     }
 }
@@ -191,6 +240,7 @@ pub fn summarize(n: &Note) -> NoteSummary {
         colour: n.colour,
         open: n.open,
         updated: n.updated,
+        deleted: n.deleted,
     }
 }
 
@@ -257,10 +307,10 @@ mod tests {
         s.notes
             .push(note("1", "Talk to Prof. Bhoyar\nresearch paper", 1));
         s.notes.push(note("2", "Buy milk", 2));
-        assert_eq!(s.search("RESEARCH bhoyar").len(), 1);
-        assert_eq!(s.search("research milk").len(), 0);
-        assert_eq!(s.search("").len(), 2);
-        assert_eq!(s.search("   ").len(), 2);
+        assert_eq!(s.search("RESEARCH bhoyar", false).len(), 1);
+        assert_eq!(s.search("research milk", false).len(), 0);
+        assert_eq!(s.search("", false).len(), 2);
+        assert_eq!(s.search("   ", false).len(), 2);
     }
 
     #[test]
@@ -271,9 +321,9 @@ mod tests {
         f.kind = NoteKind::Folder;
         f.path = r"D:\Projects\Alpha".into();
         s.notes.push(f);
-        let all = s.search("");
+        let all = s.search("", false);
         assert_eq!(all[0].id, "new");
-        assert_eq!(s.search("alpha").len(), 1);
+        assert_eq!(s.search("alpha", false).len(), 1);
     }
 
     #[test]
@@ -290,6 +340,40 @@ mod tests {
         let s = summarize(&n);
         assert!(s.title.ends_with('…'));
         assert_eq!(s.title.chars().count(), 81);
+    }
+
+    #[test]
+    fn trash_hides_restore_brings_back() {
+        let mut s = NoteStore::default();
+        s.notes.push(note("1", "keep me", 1));
+        s.notes.push(note("2", "gone", 2));
+        assert!(s.trash("2", 100));
+        assert!(!s.trash("zz", 100));
+        assert_eq!(s.search("", false).len(), 1);
+        let t = s.search("", true);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].id, "2");
+        assert!(!s.get("2").unwrap().open);
+        assert!(s.restore("2", 200));
+        assert!(!s.restore("2", 200));
+        assert_eq!(s.search("", false).len(), 2);
+        assert!(s.search("", true).is_empty());
+    }
+
+    #[test]
+    fn old_deleted_notes_are_purged_and_trash_can_be_emptied() {
+        let day = 86_400_000;
+        let mut s = NoteStore::default();
+        s.notes.push(note("live", "a", 1));
+        s.notes.push(note("old", "b", 1));
+        s.notes.push(note("new", "c", 1));
+        s.trash("old", 1);
+        s.trash("new", 40 * day);
+        assert_eq!(s.purge_old(40 * day + 1), 1);
+        assert!(s.get("old").is_none());
+        assert!(s.get("new").is_some());
+        assert_eq!(s.empty_trash(), 1);
+        assert_eq!(s.notes.len(), 1);
     }
 
     #[test]

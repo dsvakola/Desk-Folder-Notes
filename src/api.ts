@@ -35,6 +35,7 @@ export interface Note {
   placed: boolean;
   created: number;
   updated: number;
+  deleted: number;
 }
 
 export interface NoteSummary {
@@ -46,6 +47,7 @@ export interface NoteSummary {
   colour: number;
   open: boolean;
   updated: number;
+  deleted: number;
 }
 
 export type LinkKind = "website" | "email";
@@ -66,7 +68,11 @@ export const saveNoteContent = (id: string, html: string, text: string): Promise
   invoke("save_note_content", { id, html, text });
 export const setNoteColour = (id: string, colour: number): Promise<void> =>
   invoke("set_note_colour", { id, colour });
-export const listNotes = (query = ""): Promise<NoteSummary[]> => invoke("list_notes", { query });
+export const listNotes = (query = "", deleted = false): Promise<NoteSummary[]> =>
+  invoke("list_notes", { query, deleted });
+export const restoreNote = (id: string): Promise<void> => invoke("restore_note", { id });
+export const purgeNote = (id: string): Promise<void> => invoke("purge_note", { id });
+export const emptyTrash = (): Promise<void> => invoke("empty_trash");
 export const openAbout = (): Promise<void> => invoke("open_about");
 export const showNotesList = (): Promise<void> => invoke("show_notes_list");
 export const openLink = (kind: LinkKind): Promise<void> => invoke("open_link", { kind });

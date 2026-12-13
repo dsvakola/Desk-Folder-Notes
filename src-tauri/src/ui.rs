@@ -281,10 +281,11 @@ pub fn close_note(app: &AppHandle, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Deletes a note for good and closes its window.
+/// Moves a note to Recently deleted and closes its window.
 pub fn delete_note(app: &AppHandle, id: &str) -> AppResult<()> {
     let state = app.state::<AppState>();
-    state.edit_notes(|s| s.remove(id))?;
+    record_geometry(app, &note_label(id));
+    state.edit_notes(|s| s.trash(id, now_ms()))?;
     if let Some(w) = app.get_webview_window(&note_label(id)) {
         w.destroy()?;
     }

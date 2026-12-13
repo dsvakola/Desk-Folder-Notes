@@ -21,6 +21,8 @@ let items: api.NoteSummary[] = [];
 let total = 0;
 let selected = -1;
 let pendingDelete: string | null = null;
+let trashView = false;
+let confirmEmpty = false;
 
 const dateText = (ms: number): string => {
   const d = new Date(ms);
@@ -48,7 +50,7 @@ function renderRows(): void {
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", i === selected ? "true" : "false");
     row.dataset.index = String(i);
-    row.dataset.status = "Double-click to show this note";
+    row.dataset.status = trashView ? "Right-click to restore this note" : "Double-click to show this note";
     const title = document.createElement("div");
     title.className = "row-title";
     title.textContent = n.title || "Empty note";
@@ -58,7 +60,9 @@ function renderRows(): void {
     snip.textContent = n.snippet;
     const meta = document.createElement("div");
     meta.className = "row-meta";
-    meta.textContent = `${n.kind === "folder" ? folderName(n.path) : "Desktop"} · ${dateText(n.updated)}`;
+    meta.textContent = trashView
+      ? `Deleted ${dateText(n.deleted)} · ${n.kind === "folder" ? folderName(n.path) : "Desktop"}`
+      : `${n.kind === "folder" ? folderName(n.path) : "Desktop"} · ${dateText(n.updated)}`;
     row.append(title, snip, meta);
     rows.push(row);
   }
@@ -71,8 +75,8 @@ function showList(): void {
   $("empty").hidden = has;
   if (!has) {
     const searching = search.value.trim() !== "";
-    $("empty-title").textContent = searching ? "No matching notes" : "No notes yet";
-    $("empty-hint").hidden = searching;
+    $("empty-title").textContent = searching ? "No matching notes" : trashView ? "Nothing deleted" : "No notes yet";
+    $("empty-hint").hidden = searching || trashView;
   }
   renderRows();
 }
@@ -80,11 +84,12 @@ function showList(): void {
 async function refresh(): Promise<void> {
   try {
     const q = search.value;
-    const [found, all] = await Promise.all([api.listNotes(q), q.trim() ? api.listNotes("") : null]);
+    const [found, all] = await Promise.all([api.listNotes(q, trashView), q.trim() ? api.listNotes("", trashView) : null]);
     items = found;
     total = all ? all.length : found.length;
     if (selected >= items.length) selected = items.length - 1;
     showList();
+    $("btn-empty").hidden = !trashView || (items.length === 0 && !q.trim());
     if (q.trim()) status.set(`${items.length} of ${total} notes match`, true);
   } catch (e) {
     status.set(api.errorText(e), true);
@@ -112,6 +117,7 @@ function paintSelection(): void {
 async function openSelected(i = selected): Promise<void> {
   const n = items[i];
   if (!n) return;
+  if (trashView) return restoreAt(i);
   try {
     await api.openNote(n.id);
     status.set("Note shown on the screen.", true);
@@ -120,17 +126,38 @@ async function openSelected(i = selected): Promise<void> {
   }
 }
 
-function askDelete(i: number): void {
+async function restoreAt(i: number): Promise<void> {
   const n = items[i];
   if (!n) return;
+  try {
+    await api.restoreNote(n.id);
+    status.set("Note restored. Find it in Notes.", true);
+  } catch (e) {
+    status.set(api.errorText(e), true);
+  }
+}
+
+/** Normal view: moves the note to Recently deleted (no question; it can be restored). */
+function deleteAt(i: number): void {
+  const n = items[i];
+  if (!n) return;
+  void api.deleteNote(n.id).then(() => status.set("Note moved to Recently deleted.", true)).catch((e) => status.set(api.errorText(e), true));
+}
+
+function askDelete(i: number): void {
+  if (!trashView) return deleteAt(i);
+  const n = items[i];
+  if (!n) return;
+  confirmEmpty = false;
   pendingDelete = n.id;
-  $("confirm-text").textContent = `Delete “${n.title || "Empty note"}”? This cannot be undone.`;
+  $("confirm-text").textContent = `Delete “${n.title || "Empty note"}” for good? This cannot be undone.`;
   $("confirm").hidden = false;
   $("confirm-no").focus();
 }
 
 function endDelete(): void {
   pendingDelete = null;
+  confirmEmpty = false;
   $("confirm").hidden = true;
 }
 
@@ -138,11 +165,17 @@ async function noteMenu(i: number, e: MouseEvent): Promise<void> {
   e.preventDefault();
   select(i);
   const m = await Menu.new({
-    items: [
-      await MenuItem.new({ text: "Open", action: () => void openSelected(i) }),
-      await PredefinedMenuItem.new({ item: "Separator" }),
-      await MenuItem.new({ text: "Delete", action: () => askDelete(i) }),
-    ],
+    items: trashView
+      ? [
+          await MenuItem.new({ text: "Restore", action: () => void restoreAt(i) }),
+          await PredefinedMenuItem.new({ item: "Separator" }),
+          await MenuItem.new({ text: "Delete permanently", action: () => askDelete(i) }),
+        ]
+      : [
+          await MenuItem.new({ text: "Open", action: () => void openSelected(i) }),
+          await PredefinedMenuItem.new({ item: "Separator" }),
+          await MenuItem.new({ text: "Delete", action: () => askDelete(i) }),
+        ],
   });
   status.set("Choose an action from the menu");
   await m.popup();
@@ -239,8 +272,30 @@ search.addEventListener("keydown", (e) => {
 });
 $("confirm-yes").addEventListener("click", () => {
   const id = pendingDelete;
+  const all = confirmEmpty;
   endDelete();
-  if (id) void api.deleteNote(id).then(() => status.set("Note deleted.", true)).catch((e) => status.set(api.errorText(e), true));
+  const job = all ? api.emptyTrash() : id ? api.purgeNote(id) : null;
+  void job?.then(() => status.set("Deleted for good.", true)).catch((e) => status.set(api.errorText(e), true));
+});
+function setView(trash: boolean): void {
+  trashView = trash;
+  endDelete();
+  $("tab-notes").classList.toggle("active", !trash);
+  $("tab-trash").classList.toggle("active", trash);
+  $("tab-notes").setAttribute("aria-selected", String(!trash));
+  $("tab-trash").setAttribute("aria-selected", String(trash));
+  selected = -1;
+  list.scrollTop = 0;
+  void refresh();
+}
+$("tab-notes").addEventListener("click", () => setView(false));
+$("tab-trash").addEventListener("click", () => setView(true));
+$("btn-empty").addEventListener("click", () => {
+  pendingDelete = null;
+  confirmEmpty = true;
+  $("confirm-text").textContent = "Delete every note in Recently deleted for good? This cannot be undone.";
+  $("confirm").hidden = false;
+  $("confirm-no").focus();
 });
 $("confirm-no").addEventListener("click", endDelete);
 document.addEventListener("keydown", (e) => {
