@@ -13,7 +13,7 @@ const chkCtx = $<HTMLInputElement>("chk-ctxmenu");
 let current: api.Settings | null = null;
 
 // ---- notes list (virtual: only the rows in view exist in the page) ----------
-const ROW = 60;
+const ROW = 76;
 const list = $("list");
 const inner = $("list-inner");
 const search = $<HTMLInputElement>("search");

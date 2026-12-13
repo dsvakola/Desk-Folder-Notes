@@ -82,7 +82,7 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .list { position: absolute; inset: 8px 0 0 0; overflow-y: auto; outline: none; }
 .list[hidden], .empty[hidden] { display: none; }
 .list-inner { position: relative; }
-.row { position: absolute; left: 16px; right: 16px; height: 54px; padding: 6px 12px 6px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; cursor: default; }
+.row { position: absolute; left: 16px; right: 16px; height: 70px; padding: 6px 12px 6px 16px; line-height: 19px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; cursor: default; }
 .row::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--c); }
 .row:hover { border-color: var(--muted); }
 .row.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
