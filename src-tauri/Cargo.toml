@@ -1,6 +1,6 @@
 [package]
 name = "memory-notes"
-version = "0.4.0"
+version = "0.4.1"
 description = "Memory Notes - offline sticky notes for the Windows desktop and Explorer folders"
 authors = ["Prof. Dattaraj S. Vidyasagar", "Prof. Yash D. Vidyasagar"]
 license = "GPL-3.0-only"

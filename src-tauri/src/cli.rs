@@ -37,13 +37,22 @@ pub fn parse<S: AsRef<str>>(args: &[S]) -> Action {
 }
 
 /// Removes stray quotes and a trailing backslash (except on a drive root such as `C:\`).
+/// Windows hands `"E:\"` over as `E:"` (the backslash escapes the quote), so a bare
+/// drive letter gets its backslash back.
 fn clean_path(p: &str) -> String {
-    let p = p.trim_matches('"');
-    if p.len() > 3 && p.ends_with('\\') {
+    let p = p.trim().trim_matches('"');
+    if is_bare_drive(p) {
+        format!("{p}\\")
+    } else if p.len() > 3 && p.ends_with('\\') {
         p.trim_end_matches('\\').to_string()
     } else {
         p.to_string()
     }
+}
+
+fn is_bare_drive(p: &str) -> bool {
+    let b = p.as_bytes();
+    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
 #[cfg(test)]
@@ -81,6 +90,15 @@ mod tests {
         assert_eq!(
             parse(&["app.exe", "--new-note", r"D:\"]),
             Action::NewNote(NoteTarget::Folder(r"D:\".into()))
+        );
+    }
+
+    #[test]
+    fn drive_root_with_escaped_quote() {
+        // What Windows passes for `"E:\"` on the command line.
+        assert_eq!(
+            parse(&["app.exe", "--new-note", "E:\""]),
+            Action::NewNote(NoteTarget::Folder(r"E:\".into()))
         );
     }
 

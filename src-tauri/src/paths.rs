@@ -60,6 +60,10 @@ pub fn key(p: &str) -> String {
     while s.len() > 3 && s.ends_with('\\') {
         s.pop();
     }
+    // A drive root is kept as `e:\`, also when it arrives as a bare `E:`.
+    if s.len() == 2 && s.as_bytes()[0].is_ascii_alphabetic() && s.ends_with(':') {
+        s.push('\\');
+    }
     s.to_lowercase()
 }
 
@@ -106,5 +110,6 @@ mod tests {
         assert_eq!(key(r"C:\Users\Prof\"), key("c:/users/prof"));
         assert_eq!(key(r"\\?\C:\Data"), key(r"C:\data"));
         assert_eq!(key(r"D:\"), r"d:\");
+        assert_eq!(key("E:"), r"e:\");
     }
 }
