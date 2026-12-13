@@ -28,13 +28,14 @@ impl AppState {
         let s = settings::load(&data_dir);
         let mut notes = NoteStore::load(&data_dir);
         notes.purge_old(crate::notes::now_ms());
+        let dropped = notes.drop_empty_folder_notes();
         Self {
             data_dir,
             settings: Mutex::new(s),
             tray_checks: Mutex::new(None),
             note_counter: AtomicU32::new(0),
             notes: Mutex::new(notes),
-            notes_dirty: AtomicBool::new(false),
+            notes_dirty: AtomicBool::new(dropped > 0),
         }
     }
 

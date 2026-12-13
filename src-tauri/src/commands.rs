@@ -78,6 +78,55 @@ pub async fn open_note(app: AppHandle, id: String) -> AppResult<()> {
     ui::open_note(&app, &id)
 }
 
+/// The notes (strips) of a folder pane, top to bottom.
+#[tauri::command]
+pub fn folder_strips(app: AppHandle, path: String) -> AppResult<Vec<Note>> {
+    let key = crate::paths::key(&path);
+    app.state::<AppState>()
+        .read_notes(|s| s.folder_strips(&key).into_iter().cloned().collect())
+}
+
+/// Adds a strip to a folder pane, after strip `after` when given.
+#[tauri::command]
+pub fn add_strip(
+    app: AppHandle,
+    path: String,
+    after: Option<String>,
+    colour: Option<u8>,
+) -> AppResult<Note> {
+    ui::add_strip(&app, &path, after.as_deref(), colour)
+}
+
+/// Brings the calling window to the front with the keyboard focus, even when another
+/// program (Explorer, after its right-click menu) is in front.
+#[tauri::command]
+pub fn take_focus(window: tauri::WebviewWindow) -> AppResult<()> {
+    #[cfg(windows)]
+    if let Ok(h) = window.hwnd() {
+        // SAFETY: the handle belongs to this live window.
+        unsafe { crate::explorer::force_foreground(h) };
+    }
+    window.set_focus()?;
+    Ok(())
+}
+
+/// Sends a desktop note behind every other window but just above the desktop icons,
+/// so it stays on the desktop.
+#[tauri::command]
+pub fn note_to_back(window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = window.hwnd() {
+        // SAFETY: the handle belongs to this live window; only its stacking changes.
+        unsafe { crate::explorer::place_above_desktop(h) };
+    }
+}
+
+/// A pane's page has loaded; it may be shown next to its Explorer window.
+#[tauri::command]
+pub fn pane_ready(window: tauri::Window) -> crate::explorer::PaneInit {
+    crate::explorer::pane_ready(window.app_handle(), window.label())
+}
+
 #[tauri::command]
 pub fn close_note(app: AppHandle, id: String) -> AppResult<()> {
     ui::close_note(&app, &id)
@@ -147,6 +196,7 @@ pub fn list_notes(
 pub fn restore_note(app: AppHandle, id: String) -> AppResult<()> {
     app.state::<AppState>()
         .edit_notes(|s| s.restore(&id, now_ms()))?;
+    crate::explorer::sync_async();
     let _ = app.emit(ui::NOTES_CHANGED, ());
     Ok(())
 }

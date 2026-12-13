@@ -2,8 +2,10 @@
 
 use crate::cli::NoteTarget;
 use crate::error::{AppError, AppResult};
+use crate::explorer;
 use crate::geometry::{Rect, cascade_in, fit_on_screen};
-use crate::notes::{DEFAULT_HEIGHT, DEFAULT_WIDTH, Note, NoteKind, now_ms};
+use crate::notes::{COLOUR_COUNT, DEFAULT_HEIGHT, DEFAULT_WIDTH, Note, NoteKind, now_ms};
+use crate::paths;
 use crate::state::AppState;
 use tauri::{
     AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl,
@@ -115,6 +117,9 @@ pub fn new_note(app: &AppHandle, target: NoteTarget, near: Option<String>) -> Ap
         NoteTarget::Desktop => (NoteKind::Desktop, String::new()),
         NoteTarget::Folder(p) => (NoteKind::Folder, p),
     };
+    if kind == NoteKind::Folder {
+        return new_folder_note(app, path);
+    }
     let areas = work_areas(app);
     let now = now_ms();
     let id = state.next_note_id();
@@ -162,8 +167,73 @@ pub fn new_note(app: &AppHandle, target: NoteTarget, near: Option<String>) -> Ap
     Ok(())
 }
 
+/// Adds a strip to the notes pane of a folder: after strip `after` if given, otherwise at the
+/// bottom, in `colour` or the colour that follows its neighbour's.
+pub fn add_strip(
+    app: &AppHandle,
+    folder: &str,
+    after: Option<&str>,
+    colour: Option<u8>,
+) -> AppResult<Note> {
+    let state = app.state::<AppState>();
+    let key = paths::key(folder);
+    let now = now_ms();
+    let id = state.next_note_id();
+    let note = state.edit_notes(|s| {
+        let strips = s.folder_strips(&key);
+        let neighbour = after
+            .and_then(|a| strips.iter().find(|n| n.id == a))
+            .or(strips.last())
+            .copied();
+        let colour = colour
+            .filter(|c| *c < COLOUR_COUNT)
+            .unwrap_or_else(|| neighbour.map_or(0, |n| (n.colour + 1) % COLOUR_COUNT));
+        let path = strips
+            .first()
+            .map_or_else(|| folder.to_string(), |n| n.path.clone());
+        let note = Note {
+            id,
+            kind: NoteKind::Folder,
+            path,
+            colour,
+            order: s.next_order(&key, after),
+            created: now,
+            updated: now,
+            ..Note::default()
+        };
+        s.notes.push(note.clone());
+        note
+    })?;
+    state.flush_notes();
+    explorer::sync_async();
+    let _ = app.emit(NOTES_CHANGED, ());
+    Ok(note)
+}
+
+/// A new note for an Explorer folder (from the right-click menu): a new strip in that
+/// folder's pane, ready to type in.
+fn new_folder_note(app: &AppHandle, path: String) -> AppResult<()> {
+    // The menu can arrive before the watcher has noticed the window.
+    explorer::refresh_now();
+    let note = add_strip(app, &path, None, None)?;
+    explorer::focus_note(&note.id);
+    Ok(())
+}
+
 /// Shows a note: focuses its window, or opens it again if it was closed with X.
 pub fn open_note(app: &AppHandle, id: &str) -> AppResult<()> {
+    let folder = app.state::<AppState>().read_notes(|s| {
+        s.get(id)
+            .filter(|n| n.kind == NoteKind::Folder)
+            .map(|n| n.path.clone())
+    })?;
+    if let Some(path) = folder {
+        // A folder note lives in its folder's pane: open the folder.
+        if !explorer::is_open(&path) {
+            explorer::open_folder(&path);
+        }
+        return Ok(());
+    }
     if let Some(w) = app.get_webview_window(&note_label(id)) {
         w.unminimize()?;
         w.show()?;
@@ -206,7 +276,7 @@ pub fn restore_notes(app: &AppHandle) {
 
 /// Builds the (initially hidden) window for a note at its saved size and place.
 /// The note page reveals the window once it has painted.
-fn build_note_window(app: &AppHandle, note: &Note) -> AppResult<()> {
+pub fn build_note_window(app: &AppHandle, note: &Note) -> AppResult<()> {
     let url = format!("note.html?id={}", encode(&note.id));
     let win = WebviewWindowBuilder::new(app, note_label(&note.id), WebviewUrl::App(url.into()))
         .title("Memory Note")
@@ -277,6 +347,7 @@ pub fn close_note(app: &AppHandle, id: &str) -> AppResult<()> {
         w.destroy()?;
     }
     state.flush_notes();
+    explorer::sync_async();
     let _ = app.emit(NOTES_CHANGED, ());
     Ok(())
 }
@@ -290,6 +361,7 @@ pub fn delete_note(app: &AppHandle, id: &str) -> AppResult<()> {
         w.destroy()?;
     }
     state.flush_notes();
+    explorer::sync_async();
     let _ = app.emit(NOTES_CHANGED, ());
     Ok(())
 }

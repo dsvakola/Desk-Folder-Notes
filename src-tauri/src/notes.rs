@@ -46,11 +46,27 @@ pub struct Note {
     pub height: f64,
     /// Whether `x` and `y` have been set yet.
     pub placed: bool,
+    /// Position among the strips of a folder pane (smaller is higher); 0 means "use `created`".
+    pub order: f64,
     /// Unix milliseconds.
     pub created: u64,
     pub updated: u64,
     /// When the note was moved to Recently deleted (unix ms); 0 for a normal note.
     pub deleted: u64,
+}
+
+/// Gap between neighbouring strips' order values.
+const ORDER_STEP: f64 = 1000.0;
+
+impl Note {
+    /// Sort key of a strip: its explicit order, or its creation time for older notes.
+    pub fn order_key(&self) -> f64 {
+        if self.order == 0.0 {
+            self.created as f64
+        } else {
+            self.order
+        }
+    }
 }
 
 impl Default for Note {
@@ -68,6 +84,7 @@ impl Default for Note {
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             placed: false,
+            order: 0.0,
             created: 0,
             updated: 0,
             deleted: 0,
@@ -149,6 +166,39 @@ impl NoteStore {
         self.notes.len() != before
     }
 
+    /// The strips of one folder pane (notes of that folder, top to bottom).
+    /// `key` is the folder key from `paths::key`.
+    pub fn folder_strips(&self, key: &str) -> Vec<&Note> {
+        let mut v: Vec<&Note> = self
+            .notes
+            .iter()
+            .filter(|n| {
+                n.kind == NoteKind::Folder && n.deleted == 0 && crate::paths::key(&n.path) == key
+            })
+            .collect();
+        v.sort_by(|a, b| {
+            a.order_key()
+                .total_cmp(&b.order_key())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        v
+    }
+
+    /// The order value for a new strip of folder `key`: directly after `after`
+    /// when given (and still there), otherwise at the bottom.
+    pub fn next_order(&self, key: &str, after: Option<&str>) -> f64 {
+        let strips = self.folder_strips(key);
+        let last = strips.last().map_or(0.0, |n| n.order_key());
+        if let Some(i) = after.and_then(|a| strips.iter().position(|n| n.id == a)) {
+            let here = strips[i].order_key();
+            return match strips.get(i + 1) {
+                Some(next) => (here + next.order_key()) / 2.0,
+                None => here + ORDER_STEP,
+            };
+        }
+        last + ORDER_STEP
+    }
+
     /// Moves a note to Recently deleted. Returns false if there is no such note.
     pub fn trash(&mut self, id: &str, now: u64) -> bool {
         match self.get_mut(id) {
@@ -179,6 +229,18 @@ impl NoteStore {
         let before = self.notes.len();
         self.notes
             .retain(|n| n.deleted == 0 || now.saturating_sub(n.deleted) < limit);
+        before - self.notes.len()
+    }
+
+    /// Removes folder strips that were never typed in (empty text and formatting).
+    pub fn drop_empty_folder_notes(&mut self) -> usize {
+        let before = self.notes.len();
+        self.notes.retain(|n| {
+            !(n.kind == NoteKind::Folder
+                && n.deleted == 0
+                && n.text.trim().is_empty()
+                && n.html.trim().is_empty())
+        });
         before - self.notes.len()
     }
 
@@ -247,6 +309,24 @@ pub fn summarize(n: &Note) -> NoteSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_folder_strips_are_dropped_at_start() {
+        let mut empty = note("a", "", 1);
+        empty.kind = NoteKind::Folder;
+        let mut typed = note("b", "hi", 1);
+        typed.kind = NoteKind::Folder;
+        let desktop = note("c", "", 1);
+        let mut trashed = note("d", "", 1);
+        trashed.kind = NoteKind::Folder;
+        trashed.deleted = 5;
+        let mut s = NoteStore {
+            notes: vec![empty, typed, desktop, trashed],
+        };
+        assert_eq!(s.drop_empty_folder_notes(), 1);
+        let ids: Vec<_> = s.notes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "d"]);
+    }
 
     fn note(id: &str, text: &str, updated: u64) -> Note {
         Note {
@@ -391,5 +471,38 @@ mod tests {
         assert_eq!(folder_name(r"C:\Users\Prof\Docs"), "Docs");
         assert_eq!(folder_name(r"D:\"), r"D:");
         assert_eq!(folder_name(""), "");
+    }
+
+    #[test]
+    fn strips_are_ordered_and_inserted_after() {
+        let mk = |id: &str, path: &str, created: u64| Note {
+            id: id.into(),
+            kind: NoteKind::Folder,
+            path: path.into(),
+            created,
+            ..Note::default()
+        };
+        let mut store = NoteStore {
+            notes: vec![
+                mk("b", r"C:\Docs", 2000),
+                mk("a", r"c:\docs", 1000),
+                mk("x", r"C:\Other", 1500),
+            ],
+        };
+        let key = crate::paths::key(r"C:\Docs");
+        let ids = |s: &NoteStore| -> Vec<String> {
+            s.folder_strips(&key).iter().map(|n| n.id.clone()).collect()
+        };
+        assert_eq!(ids(&store), ["a", "b"]);
+        let o = store.next_order(&key, Some("a"));
+        store.notes.push(Note {
+            order: o,
+            ..mk("c", r"C:\Docs", 3000)
+        });
+        assert_eq!(ids(&store), ["a", "c", "b"]);
+        let end = store.next_order(&key, None);
+        assert!(end > 2000.0);
+        store.trash("c", 5000);
+        assert_eq!(ids(&store), ["a", "b"]);
     }
 }

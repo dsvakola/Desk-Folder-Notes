@@ -20,7 +20,8 @@ pub struct RegValue {
 /// Every value that makes up both menu entries, for the given program path.
 pub fn entries(exe: &Path) -> Vec<RegValue> {
     let exe = exe.display().to_string();
-    let icon = format!("\"{exe}\",0");
+    // Unquoted, as Windows itself writes icon locations; the shell reads spaces in it fine.
+    let icon = format!("{exe},0");
     let mut out = Vec::new();
     for (key, cmd) in [
         (DESKTOP_KEY, format!("\"{exe}\" --new-note --desktop")),
@@ -83,7 +84,15 @@ mod imp {
             rc.ok()
                 .map_err(|e| AppError::Registry(format!("{}: {}", v.key, e.message())))?;
         }
+        refresh_shell_icons();
         Ok(())
+    }
+
+    /// Tells Explorer that registered icons changed, so the menu does not keep a stale icon.
+    fn refresh_shell_icons() {
+        use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        // SAFETY: a broadcast with no item pointers.
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     }
 
     pub fn unregister() -> AppResult<()> {
@@ -151,7 +160,10 @@ mod tests {
                 e.iter()
                     .any(|v| v.key == key && v.name == "MUIVerb" && v.data == MENU_TEXT)
             );
-            assert!(e.iter().any(|v| v.key == key && v.name == "Icon"));
+            assert!(
+                e.iter()
+                    .any(|v| v.key == key && v.name == "Icon" && v.data == r"C:\a.exe,0")
+            );
         }
     }
 

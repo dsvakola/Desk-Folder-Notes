@@ -2,11 +2,17 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** Shows the window once the page has painted, avoiding a white flash. */
-export function revealWhenReady(): void {
-  requestAnimationFrame(() => {
-    const w = getCurrentWindow();
-    void w.show().then(() => w.setFocus());
-  });
+export function revealWhenReady(focus = true): Promise<void> {
+  return new Promise((done) =>
+    requestAnimationFrame(() => {
+      const w = getCurrentWindow();
+      void w
+        .show()
+        .then(() => (focus ? w.setFocus() : undefined))
+        .catch(() => undefined)
+        .then(() => done());
+    }),
+  );
 }
 
 /** Blocks the browser's own right-click menu everywhere except text fields. */

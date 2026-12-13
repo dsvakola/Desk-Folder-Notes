@@ -4,8 +4,10 @@ mod cli;
 mod commands;
 mod context_menu;
 mod error;
+mod explorer;
 mod geometry;
 mod notes;
+mod paths;
 mod settings;
 mod state;
 mod tray;
@@ -35,7 +37,7 @@ fn run_action(app: &AppHandle, action: Action) {
     }
 }
 
-/// First run turns on the defaults; every run refreshes the right-click entries
+/// First run turns on the defaults; every run refreshes the right-click and start-up entries
 /// so they always point at the current program location.
 fn apply_startup_settings(app: &AppHandle) {
     let s = app.state::<AppState>().settings();
@@ -47,10 +49,17 @@ fn apply_startup_settings(app: &AppHandle) {
             g.first_run_done = true;
         }
         let _ = settings::save(&state.data_dir, &state.settings());
-    } else if s.context_menu_enabled
-        && let Ok(exe) = std::env::current_exe()
-    {
-        let _ = context_menu::register(&exe);
+    } else {
+        if s.context_menu_enabled
+            && let Ok(exe) = std::env::current_exe()
+        {
+            let _ = context_menu::register(&exe);
+        }
+        // Rewrites the start-up entry too, so it follows the program if it was moved or rebuilt.
+        if s.autostart_enabled {
+            use tauri_plugin_autostart::ManagerExt;
+            let _ = app.autolaunch().enable();
+        }
     }
 }
 
@@ -67,6 +76,16 @@ fn start_note_saver(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A second start with --new-note hands over to the running instance, which must then be
+    // allowed to bring its pane to the front.
+    if std::env::args().any(|a| a == "--new-note") {
+        // SAFETY: plain Win32 call; failure only means the pane may not take the focus.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                windows::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+            );
+        }
+    }
     let result = tauri::Builder::default()
         // Must be registered first: a second start hands its arguments to this one.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -84,6 +103,7 @@ pub fn run() {
             tray::create(&handle)?;
             apply_startup_settings(&handle);
             start_note_saver(&handle);
+            explorer::start(handle.clone());
             // Bring back the desktop notes that were on screen last time.
             let restore = handle.clone();
             tauri::async_runtime::spawn(async move { ui::restore_notes(&restore) });
@@ -114,6 +134,11 @@ pub fn run() {
             commands::set_autostart,
             commands::new_note,
             commands::open_note,
+            commands::folder_strips,
+            commands::add_strip,
+            commands::pane_ready,
+            commands::take_focus,
+            commands::note_to_back,
             commands::close_note,
             commands::delete_note,
             commands::get_note,
@@ -135,6 +160,7 @@ pub fn run() {
             // Whatever the way out, the notes are written before the program ends.
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<AppState>().flush_notes();
+                explorer::give_back_all();
             }
         }),
         Err(e) => eprintln!("Memory Notes could not start: {e}"),

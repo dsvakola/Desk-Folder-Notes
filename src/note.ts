@@ -166,7 +166,11 @@ const setFocused = (f: boolean) => {
   if (!f) toggleMenu(false);
 };
 window.addEventListener("focus", () => setFocused(true));
-window.addEventListener("blur", () => setFocused(false));
+window.addEventListener("blur", () => {
+  setFocused(false);
+  // Desktop notes belong to the desktop: once left, they go behind other windows.
+  if (kind === "desktop") void api.noteToBack().catch(() => undefined);
+});
 
 // Another window changed this note's colour or removed it.
 void api.onNotesChanged(() => {
@@ -182,11 +186,15 @@ async function start(): Promise<void> {
     path = n.path;
     applyColour(n.colour);
     editor.innerHTML = sanitize(n.html);
-    document.title = kind === "folder" ? `Memory Note – ${path.split("\\").pop() || path}` : "Memory Note";
+    document.title = "Memory Note";
   } catch {
     applyColour(0);
   }
-  revealWhenReady();
+  // A new (empty) note takes the keyboard; a restored one waits on the desktop, behind windows.
+  const fresh = plainText(editor) === "";
+  await revealWhenReady(fresh);
+  if (fresh) await api.takeFocus().catch(() => undefined);
+  else if (kind === "desktop") await api.noteToBack().catch(() => undefined);
   editor.focus();
   // Put the caret at the end of the text.
   const r = document.createRange();

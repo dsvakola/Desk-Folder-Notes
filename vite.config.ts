@@ -13,6 +13,7 @@ export default defineConfig({
         main: resolve(root, "index.html"),
         about: resolve(root, "about.html"),
         note: resolve(root, "note.html"),
+        pane: resolve(root, "pane.html"),
       },
     },
   },

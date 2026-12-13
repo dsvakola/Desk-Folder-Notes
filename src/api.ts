@@ -61,6 +61,18 @@ export const setAutostart = (enabled: boolean): Promise<Settings> =>
 export const newNote = (folder?: string, near?: string): Promise<void> =>
   invoke("new_note", { folder: folder ?? null, near: near ?? null });
 export const openNote = (id: string): Promise<void> => invoke("open_note", { id });
+export const folderStrips = (path: string): Promise<Note[]> => invoke("folder_strips", { path });
+export const addStrip = (path: string, after?: string, colour?: number): Promise<Note> =>
+  invoke("add_strip", { path, after: after ?? null, colour: colour ?? null });
+export interface PaneInit {
+  path: string;
+  focus: string | null;
+}
+export const paneReady = (): Promise<PaneInit> => invoke("pane_ready");
+/** Brings this window to the front with the keyboard focus. */
+export const takeFocus = (): Promise<void> => invoke("take_focus");
+/** Sends this desktop note behind other windows. */
+export const noteToBack = (): Promise<void> => invoke("note_to_back");
 export const closeNote = (id: string): Promise<void> => invoke("close_note", { id });
 export const deleteNote = (id: string): Promise<void> => invoke("delete_note", { id });
 export const getNote = (id: string): Promise<Note> => invoke("get_note", { id });

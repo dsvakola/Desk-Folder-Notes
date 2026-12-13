@@ -41,6 +41,19 @@ set "EXE=src-tauri\target\release\%APP%.exe"
 if not exist "!EXE!" set "EXE=src-tauri\target\release\memory-notes.exe"
 copy /y "!EXE!" "Release\%APP%_!VER!_Portable.exe" >nul || goto :fail
 
+rem Keep only the version just built: remove older Setup and Portable files from Release.
+rem Only these two file patterns inside Release are touched; nothing else is deleted.
+for %%F in ("Release\%APP%_*_Setup.exe" "Release\%APP%_*_Portable.exe") do (
+  if /i not "%%~nxF"=="%APP%_!VER!_Setup.exe" if /i not "%%~nxF"=="%APP%_!VER!_Portable.exe" (
+    del /f /q "%%~fF" 2>nul
+    if exist "%%~fF" (
+      echo   Could not remove %%~nxF ^(is it still running?^)
+    ) else (
+      echo   Removed old %%~nxF
+    )
+  )
+)
+
 echo.
 echo Done. Output:
 echo   Release\%APP%_!VER!_Setup.exe
