@@ -36,6 +36,12 @@ if not defined MAKEAPPX (
   echo MakeAppx.exe was not found. Install the "Windows 10/11 SDK" with Visual Studio Build Tools.
   goto :fail
 )
+rem MakePri.exe sits in the same SDK folder as MakeAppx.exe.
+for %%D in ("!MAKEAPPX!") do set "MAKEPRI=%%~dpDmakepri.exe"
+if not exist "!MAKEPRI!" (
+  echo MakePri.exe was not found next to MakeAppx.exe.
+  goto :fail
+)
 
 echo.
 echo === Making the Store package v!VER!.0 ===
@@ -54,6 +60,15 @@ for /f "usebackq delims=" %%L in ("msix\AppxManifest.xml") do (
   set "LINE=!LINE:@VERSION@=%MV%!"
   echo(!LINE!>>"msix\stage\AppxManifest.xml"
 )
+
+rem The logos come in several sizes: MakePri builds the resource index (resources.pri) that
+rem lets Windows choose the right one.
+if exist "msix\priconfig.xml" del /f /q "msix\priconfig.xml"
+"!MAKEPRI!" createconfig /cf "msix\priconfig.xml" /dq en-US /o
+if errorlevel 1 goto :fail
+"!MAKEPRI!" new /pr "msix\stage" /cf "msix\priconfig.xml" /mn "msix\stage\AppxManifest.xml" /of "msix\stage\resources.pri" /o
+if errorlevel 1 goto :fail
+del /f /q "msix\priconfig.xml"
 
 if not exist "Release" mkdir "Release"
 set "OUT=Release\%APP%_!VER!_x64.msix"

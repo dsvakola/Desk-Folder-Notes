@@ -7,7 +7,7 @@ Everything needed to submit the MSIX in Partner Center (product type "MSIX or PW
 1. Double-click `build-release.bat` (builds the program).
 2. Double-click `build-msix.bat`. It writes `Release\DeskFolderNotes_<version>_x64.msix`.
 3. Upload that one file under **Packages** in the submission. It is not signed; the Store signs it.
-4. The package version is `<version>.0` (for example `1.0.0.0`). The Store needs every new upload
+4. The package version is `<version>.0` (for example `1.0.1.0`). The Store needs every new upload
    to have a higher version, and keeps the last number at 0.
 
 Identity (already in `msix/AppxManifest.xml`, copied from Partner Center, Product identity):
