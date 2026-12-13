@@ -11,6 +11,7 @@ mod geometry;
 mod notes;
 mod paths;
 mod settings;
+mod startup;
 mod state;
 mod tray;
 mod ui;
@@ -42,6 +43,10 @@ fn run_action(app: &AppHandle, action: Action) {
 /// First run turns on the defaults; every run refreshes the right-click and start-up entries
 /// so they always point at the current program location.
 fn apply_startup_settings(app: &AppHandle) {
+    // A development run must not point the right-click and start-up entries at the dev build.
+    if cfg!(debug_assertions) {
+        return;
+    }
     let s = app.state::<AppState>().settings();
     if !s.first_run_done {
         let _ = commands::apply_autostart(app, s.autostart_enabled);
@@ -59,8 +64,7 @@ fn apply_startup_settings(app: &AppHandle) {
         }
         // Rewrites the start-up entry too, so it follows the program if it was moved or rebuilt.
         if s.autostart_enabled {
-            use tauri_plugin_autostart::ManagerExt;
-            let _ = app.autolaunch().enable();
+            commands::enable_startup(app);
         }
     }
 }
@@ -72,7 +76,7 @@ fn start_note_saver(app: &AppHandle) {
     std::thread::spawn(move || {
         const TICK_MS: u64 = 700;
         const STARTUP_BACKUP: u64 = 30_000 / TICK_MS;
-        const EVERY: u64 = 5 * 60_000 / TICK_MS;
+        const EVERY: u64 = 2 * 60_000 / TICK_MS;
         let mut ticks: u64 = 0;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(TICK_MS));

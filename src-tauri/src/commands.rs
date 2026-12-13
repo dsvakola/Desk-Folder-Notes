@@ -362,8 +362,28 @@ pub fn apply_context_menu(app: &AppHandle, enabled: bool) -> AppResult<Settings>
 }
 
 pub fn apply_autostart(app: &AppHandle, enabled: bool) -> AppResult<Settings> {
-    let al = app.autolaunch();
-    let r = if enabled { al.enable() } else { al.disable() };
-    r.map_err(|e| AppError::Other(format!("Could not change start-up setting: {e}")))?;
+    if enabled {
+        enable_startup(app);
+    } else {
+        crate::startup::remove_logon_task();
+        app.autolaunch()
+            .disable()
+            .map_err(|e| AppError::Other(format!("Could not change start-up setting: {e}")))?;
+    }
     update_settings(app, |s| s.autostart_enabled = enabled)
+}
+
+/// Starts Memory Notes at sign-in: through a log-on task (immediate) when Windows allows it,
+/// otherwise through the Run entry (Windows starts those a few seconds late).
+pub fn enable_startup(app: &AppHandle) {
+    let al = app.autolaunch();
+    let task = std::env::current_exe()
+        .map(|exe| crate::startup::set_logon_task(&exe, crate::cli::ARG_AUTOSTART))
+        .unwrap_or(false);
+    if task {
+        // One way of starting is enough.
+        let _ = al.disable();
+    } else {
+        let _ = al.enable();
+    }
 }

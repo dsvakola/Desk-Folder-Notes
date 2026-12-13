@@ -6,4 +6,5 @@
   DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\MemoryNotes"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\MemoryNotes"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Memory Notes"
+  nsExec::Exec 'schtasks /Delete /TN "Memory Notes Start" /F'
 !macroend

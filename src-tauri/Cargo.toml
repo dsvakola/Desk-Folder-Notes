@@ -1,6 +1,6 @@
 [package]
 name = "memory-notes"
-version = "0.5.0"
+version = "0.5.1"
 description = "Memory Notes - offline sticky notes for the Windows desktop and Explorer folders"
 authors = ["Prof. Dattaraj S. Vidyasagar", "Prof. Yash D. Vidyasagar"]
 license-file = "../LICENSE"
@@ -33,6 +33,7 @@ windows = { version = "0.62", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
+  "Win32_System_TaskScheduler",
   "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_UI_Accessibility",

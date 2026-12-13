@@ -111,12 +111,12 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .status-brand { white-space: nowrap; flex: none; }
 
 /* About */
-.about-body { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 20px 24px 16px; overflow: auto; text-align: center; }
+.about-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 14px 22px 12px; overflow: hidden; text-align: center; font-size: 13px; }
 .about-logo { width: 96px; height: 96px; object-fit: contain; image-rendering: auto; }
-.about-name { margin: 10px 0 0; font-size: 1.4rem; font-weight: 600; }
+.about-name { margin: 6px 0 0; font-size: 1.25rem; font-weight: 600; }
 .about-version { margin: 2px 0 0; color: var(--muted); }
-.about-tag { margin: 8px 0 12px; }
-.about-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 16px; text-align: left; }
+.about-tag { margin: 6px 0 8px; }
+.about-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 10px; text-align: left; }
 .about-facts dt { color: var(--muted); }
 .about-facts dd { margin: 0; user-select: text; }
 .about-facts a { color: var(--accent); }
@@ -204,8 +204,8 @@ html:has(.pane), body.pane { height: 100%; margin: 0; }
 .backup-row .btn[hidden], .backup-row [hidden] { display: none; }
 
 /* About additions */
-.about-points { margin: 0 0 14px; padding: 0 0 0 20px; text-align: left; line-height: 1.5; }
-.about-copy { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.about-points { margin: 0 0 10px; padding: 0 0 0 18px; text-align: left; line-height: 1.35; }
+.about-copy { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
 .about-buttons { display: flex; gap: 8px; margin-top: auto; }
 .about-buttons .btn { min-width: 88px; justify-content: center; }
 .about-buttons .about-ok { margin-top: 0; }
