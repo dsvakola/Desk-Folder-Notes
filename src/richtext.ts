@@ -1,6 +1,6 @@
-// Safe rich text for notes: only bold, italic, lists and line breaks are kept.
-const ALLOWED = new Set(["B", "I", "STRONG", "EM", "UL", "OL", "LI", "BR", "DIV", "P"]);
-const NORMALISE: Record<string, string> = { STRONG: "b", EM: "i" };
+// Safe rich text for notes: only bold, italic, underline, strikethrough, lists and line breaks are kept.
+const ALLOWED = new Set(["B", "I", "U", "S", "STRIKE", "DEL", "STRONG", "EM", "UL", "OL", "LI", "BR", "DIV", "P"]);
+const NORMALISE: Record<string, string> = { STRONG: "b", EM: "i", STRIKE: "s", DEL: "s" };
 
 /** Returns clean HTML containing only the allowed tags, with no attributes. */
 export function sanitize(html: string): string {

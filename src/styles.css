@@ -140,6 +140,8 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 .note-text:empty::before { content: attr(data-placeholder); opacity: 0.55; pointer-events: none; }
 .note-text ul, .note-text ol { margin: 0; padding-left: 1.5em; }
 .note-text b { font-weight: 700; }
+.note-text u { text-decoration: underline; }
+.note-text s { text-decoration: line-through; }
 
 .note-menu { position: absolute; top: 0; left: 0; right: 0; z-index: 10; background: #fff; color: #1b1b1b; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28); }
 .note-menu[hidden] { display: none; }

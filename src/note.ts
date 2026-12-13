@@ -82,7 +82,7 @@ function scheduleSave(): void {
 }
 
 // ---- formatting ----------------------------------------------------------
-type Cmd = "bold" | "italic" | "insertUnorderedList" | "insertOrderedList";
+type Cmd = "bold" | "italic" | "underline" | "strikeThrough" | "insertUnorderedList" | "insertOrderedList";
 function format(cmd: Cmd): void {
   editor.focus();
   document.execCommand(cmd);
@@ -107,6 +107,8 @@ editor.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === "b" && !e.shiftKey) { e.preventDefault(); format("bold"); }
   else if (k === "i" && !e.shiftKey) { e.preventDefault(); format("italic"); }
+  else if (k === "u" && !e.shiftKey) { e.preventDefault(); format("underline"); }
+  else if (k === "t" && !e.shiftKey) { e.preventDefault(); format("strikeThrough"); }
   else if (k === "l" && e.shiftKey) { e.preventDefault(); format("insertUnorderedList"); }
   else if (k === "7" && e.shiftKey) { e.preventDefault(); format("insertOrderedList"); }
 });
@@ -122,6 +124,8 @@ async function editorMenu(e: MouseEvent): Promise<void> {
       await PredefinedMenuItem.new({ item: "Separator" }),
       await MenuItem.new({ text: "Bold\tCtrl+B", action: () => format("bold") }),
       await MenuItem.new({ text: "Italic\tCtrl+I", action: () => format("italic") }),
+      await MenuItem.new({ text: "Underline\tCtrl+U", action: () => format("underline") }),
+      await MenuItem.new({ text: "Strikethrough\tCtrl+T", action: () => format("strikeThrough") }),
       await MenuItem.new({ text: "Bulleted list\tCtrl+Shift+L", action: () => format("insertUnorderedList") }),
       await MenuItem.new({ text: "Numbered list\tCtrl+Shift+7", action: () => format("insertOrderedList") }),
     ],
