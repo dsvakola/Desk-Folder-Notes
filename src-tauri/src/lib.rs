@@ -162,6 +162,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::pane_content_height,
             commands::get_app_info,
             commands::get_settings,
             commands::set_context_menu,

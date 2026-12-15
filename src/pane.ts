@@ -30,6 +30,29 @@ function caretToEnd(el: HTMLElement): void {
   sel?.addRange(r);
 }
 
+// ---- keeping the pane as tall as its notes -----------------------------------------------
+// The pane window is transparent but still takes the mouse, so it must not reach below the
+// last strip: the desktop icons there have to stay clickable.
+let reported = 0;
+let reportQueued = false;
+function reportHeight(): void {
+  reportQueued = false;
+  const all = host.querySelectorAll<HTMLElement>(".strip");
+  const last = all[all.length - 1];
+  const h = last ? last.offsetTop + last.offsetHeight + 8 : 0;
+  if (h > 0 && h !== reported) {
+    reported = h;
+    void api.paneContentHeight(h).catch(() => undefined);
+  }
+}
+function queueReport(): void {
+  if (!reportQueued) {
+    reportQueued = true;
+    requestAnimationFrame(reportHeight);
+  }
+}
+const sizeWatcher = new ResizeObserver(queueReport);
+
 // ---- saving --------------------------------------------------------------------
 async function saveNow(id: string, el: HTMLElement): Promise<void> {
   window.clearTimeout(timers.get(id));
@@ -177,7 +200,11 @@ async function refresh(focusId?: string): Promise<void> {
   const active = (document.activeElement as HTMLElement | null)?.dataset?.id;
   if (sig !== shown) {
     shown = sig;
-    host.replaceChildren(...list.map(makeStrip));
+    sizeWatcher.disconnect();
+    const strips = list.map(makeStrip);
+    host.replaceChildren(...strips);
+    strips.forEach((s) => sizeWatcher.observe(s));
+    queueReport();
     const fill = document.createElement("div");
     fill.className = "strips-fill";
     host.append(fill);

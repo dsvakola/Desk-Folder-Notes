@@ -130,6 +130,12 @@ pub fn pane_ready(window: tauri::Window) -> crate::explorer::PaneInit {
     crate::explorer::pane_ready(window.app_handle(), window.label())
 }
 
+/// The pane reports the height of its strips so it can be no taller than that.
+#[tauri::command]
+pub fn pane_content_height(window: tauri::Window, height: f64) {
+    crate::explorer::pane_content(window.label(), height);
+}
+
 #[tauri::command]
 pub fn close_note(app: AppHandle, id: String) -> AppResult<()> {
     ui::close_note(&app, &id)

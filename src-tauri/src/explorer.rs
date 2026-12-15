@@ -100,6 +100,9 @@ struct Pane {
     ready: bool,
     /// The window's visible tab has notes.
     visible: bool,
+    /// Height of the strips in logical px (0 until the page reports it). The pane is only this
+    /// tall, so the desktop below it stays clickable.
+    content_h: f64,
 }
 
 struct Hub {
@@ -623,7 +626,14 @@ fn place_pane(explorer: isize, restack: bool) {
     let show = pane.visible && !iconic && rect.w > 0;
     let mut flags = SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
     flags |= if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-    let r = pane_rect(rect, work, scale_of(explorer));
+    let scale = scale_of(explorer);
+    let mut r = pane_rect(rect, work, scale);
+    if pane.content_h > 0.0 {
+        // Only as tall as the notes: a transparent window would swallow clicks meant for the
+        // desktop icons beneath it.
+        let want = (pane.content_h * scale).ceil() as i32 + 2;
+        r.h = r.h.min(want.max(1));
+    }
     let mut after = None;
     if show && restack {
         let own: HashSet<isize> = hub
@@ -939,6 +949,7 @@ fn sync(app: &AppHandle) {
                 key: String::new(),
                 ready: false,
                 visible: true,
+                content_h: 0.0,
             });
             let changed = e.key != key;
             e.key = key.clone();
@@ -1029,6 +1040,26 @@ pub fn pane_ready(app: &AppHandle, label: &str) -> PaneInit {
         apply_pending_focus(app);
     }
     PaneInit { path, focus: None }
+}
+
+/// The pane's page reports how tall its strips are (logical px); the pane shrinks to fit.
+pub fn pane_content(label: &str, height: f64) {
+    let Some(hub) = hub() else { return };
+    if !height.is_finite() || height <= 0.0 {
+        return;
+    }
+    let mut explorer = None;
+    if let Ok(mut p) = hub.panes.lock() {
+        for (h, e) in p.iter_mut() {
+            if e.label == label && (e.content_h - height).abs() >= 0.5 {
+                e.content_h = height;
+                explorer = Some(*h);
+            }
+        }
+    }
+    if let Some(h) = explorer {
+        place_pane(h, false);
+    }
 }
 
 /// Asks for the keyboard focus for a note that is about to appear in a pane.

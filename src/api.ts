@@ -83,6 +83,8 @@ export interface PaneInit {
 }
 export const paneReady = (): Promise<PaneInit> => invoke("pane_ready");
 /** Brings this window to the front with the keyboard focus. */
+export const paneContentHeight = (height: number): Promise<void> =>
+  invoke("pane_content_height", { height });
 export const takeFocus = (): Promise<void> => invoke("take_focus");
 /** Sends this desktop note behind other windows. */
 export const noteToBack = (): Promise<void> => invoke("note_to_back");
