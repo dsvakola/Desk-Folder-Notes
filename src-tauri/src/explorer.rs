@@ -34,7 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GA_ROOT, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetMessageW, GetParent, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowThreadProcessId, HWND_TOP, IsIconic, KillTimer, MSG, SW_SHOWNORMAL,
-    SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW,
     SetForegroundWindow, SetTimer, SetWindowPos, TranslateMessage, WS_EX_TOPMOST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -105,6 +106,14 @@ struct Pane {
     content_h: f64,
 }
 
+/// The ready-made pane.
+#[derive(Default)]
+struct Spare {
+    label: Option<String>,
+    ready: bool,
+    counter: u32,
+}
+
 struct Hub {
     app: AppHandle,
     windows: Mutex<Vec<ExWin>>,
@@ -113,6 +122,9 @@ struct Hub {
     /// A note that should take the keyboard focus once its pane shows (id, when asked).
     focus: Mutex<Option<(String, std::time::Instant)>>,
     sync_lock: Mutex<()>,
+    /// A pane built in advance (hidden, page loaded), so a new Explorer window gets its
+    /// notes at once instead of after a web view has been created.
+    spare: Mutex<Spare>,
     /// Explorer windows narrowed to make room for their pane.
     shrunk: Mutex<HashMap<isize, Shrunk>>,
 }
@@ -144,6 +156,7 @@ pub fn start(app: AppHandle) {
         panes: Mutex::new(HashMap::new()),
         focus: Mutex::new(None),
         sync_lock: Mutex::new(()),
+        spare: Mutex::new(Spare::default()),
         shrunk: Mutex::new(HashMap::new()),
     };
     if HUB.set(hub).is_err() {
@@ -210,8 +223,15 @@ unsafe extern "system" fn on_event(
     }
     let h = hwnd.0 as isize;
     match event {
+        // The pane goes the moment its window starts to minimise, hides or closes; waiting
+        // for the list of Explorer windows would leave it on screen for a while.
+        EVENT_SYSTEM_MINIMIZESTART if tracked(h) => hide_pane(h),
         EVENT_OBJECT_LOCATIONCHANGE | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => {
             on_moved(h);
+        }
+        EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE if tracked(h) => {
+            hide_pane(h);
+            schedule_refresh();
         }
         EVENT_SYSTEM_FOREGROUND => {
             if is_pane_window(h) {
@@ -235,6 +255,31 @@ unsafe extern "system" fn on_event(
             schedule_refresh();
         }
         _ => {}
+    }
+}
+
+/// Hides the pane of an Explorer window at once (it is shown again by the next placement).
+fn hide_pane(explorer: isize) {
+    let Some(hub) = hub() else { return };
+    let label = hub
+        .panes
+        .lock()
+        .ok()
+        .and_then(|p| p.get(&explorer).map(|e| e.label.clone()));
+    let Some(ph) = label.and_then(|l| pane_hwnd(&hub.app, &l)) else {
+        return;
+    };
+    // SAFETY: asynchronous hide of a live window of this app; it never waits for the pane's thread.
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(ph as *mut core::ffi::c_void),
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
     }
 }
 
@@ -930,7 +975,12 @@ fn sync(app: &AppHandle) {
     let alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
     for w in &windows {
         let want = w.active.clone().filter(|k| folders.contains(k));
-        let label = pane_label(w.hwnd);
+        let existing = hub
+            .panes
+            .lock()
+            .ok()
+            .and_then(|p| p.get(&w.hwnd).map(|e| e.label.clone()));
+        let mut label = existing.clone().unwrap_or_else(|| pane_label(w.hwnd));
         let Some(key) = want else {
             if let Ok(mut p) = hub.panes.lock()
                 && let Some(e) = p.get_mut(&w.hwnd)
@@ -939,13 +989,31 @@ fn sync(app: &AppHandle) {
             }
             continue;
         };
-        if app.get_webview_window(&label).is_none() {
-            if !build_pane(app, &label) {
-                eprintln!("Could not open the notes pane.");
-                continue;
-            }
-            if let Ok(mut p) = hub.panes.lock() {
-                p.remove(&w.hwnd);
+        if existing.is_none() || app.get_webview_window(&label).is_none() {
+            if let Some(spare) = take_spare(app) {
+                // The ready-made pane: no waiting for a web view to start.
+                label = spare;
+                if let Ok(mut p) = hub.panes.lock() {
+                    p.insert(
+                        w.hwnd,
+                        Pane {
+                            label: label.clone(),
+                            key: String::new(),
+                            ready: true,
+                            visible: true,
+                            content_h: 0.0,
+                        },
+                    );
+                }
+            } else {
+                label = pane_label(w.hwnd);
+                if app.get_webview_window(&label).is_none() && !build_pane(app, &label) {
+                    eprintln!("Could not open the notes pane.");
+                    continue;
+                }
+                if let Ok(mut p) = hub.panes.lock() {
+                    p.remove(&w.hwnd);
+                }
             }
         }
         if let Ok(mut p) = hub.panes.lock() {
@@ -989,6 +1057,42 @@ fn sync(app: &AppHandle) {
     state.flush_notes();
     place_everything(true);
     apply_pending_focus(app);
+    if !folders.is_empty() {
+        ensure_spare(app);
+    }
+}
+
+/// Takes the ready-made pane, if it has finished loading.
+fn take_spare(app: &AppHandle) -> Option<String> {
+    let hub = hub()?;
+    let mut s = hub.spare.lock().ok()?;
+    if !s.ready {
+        return None;
+    }
+    let label = s.label.take()?;
+    s.ready = false;
+    app.get_webview_window(&label).map(|_| label)
+}
+
+/// Builds the next ready-made pane when there is none.
+fn ensure_spare(app: &AppHandle) {
+    let Some(hub) = hub() else { return };
+    let label = {
+        let Ok(mut s) = hub.spare.lock() else { return };
+        if s.label.is_some() {
+            return;
+        }
+        s.counter += 1;
+        let label = format!("{PANE_PREFIX}spare{}", s.counter);
+        s.label = Some(label.clone());
+        s.ready = false;
+        label
+    };
+    if !build_pane(app, &label)
+        && let Ok(mut s) = hub.spare.lock()
+    {
+        s.label = None;
+    }
 }
 
 /// The folder path as the first note of that folder spells it.
@@ -1018,6 +1122,12 @@ pub fn pane_ready(app: &AppHandle, label: &str) -> PaneInit {
         focus: None,
     };
     let Some(hub) = hub() else { return none };
+    if let Ok(mut s) = hub.spare.lock()
+        && s.label.as_deref() == Some(label)
+    {
+        s.ready = true;
+        return none;
+    }
     let mut explorer = None;
     let mut key = String::new();
     if let Ok(mut p) = hub.panes.lock() {
