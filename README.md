@@ -4,7 +4,7 @@ Offline sticky notes for Windows: on the desktop, and in a notes pane beside Exp
 
 _Earlier versions were called "Memory Notes". Notes and settings are brought over automatically on the first start._
 
-- **Version:** 1.0.1
+- **Version:** 1.0.2
 - **Developed by:** Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
 - **Website:** https://vsa.edu.in/software/
 - **Email:** softinquiry@vsa.edu.in
