@@ -175,7 +175,8 @@ body { display: flex; flex-direction: column; overflow: hidden; user-select: non
 body.pane { display: block; background: rgba(255, 255, 255, 0.01); color: #1b1b1b; user-select: text; }
 :root:has(.pane) { background: transparent; }
 html:has(.pane), body.pane { height: 100%; margin: 0; }
-#strips { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 8px 6px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; background: transparent; }
+#strips { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 8px 6px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; background: transparent; }
+#strips::-webkit-scrollbar { display: none; }
 .strip { flex: none; box-sizing: border-box; min-height: 44px; padding: 8px 12px 8px 12px; background: #ffffff; color: #1b1b1b; border: 1px solid #e2e2e2; border-left: 6px solid var(--s-bar); border-radius: 8px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; outline: none; cursor: text; }
 .strip:focus { border-color: #1f6fd6; border-left-color: var(--s-bar); box-shadow: 0 0 0 1px #1f6fd6, 0 1px 3px rgba(0, 0, 0, 0.12); }
 .strip:empty::before { content: attr(data-placeholder); opacity: 0.55; pointer-events: none; }

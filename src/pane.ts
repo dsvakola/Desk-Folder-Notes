@@ -39,7 +39,9 @@ function reportHeight(): void {
   reportQueued = false;
   const all = host.querySelectorAll<HTMLElement>(".strip");
   const last = all[all.length - 1];
-  const h = last ? last.offsetTop + last.offsetHeight + 8 : 0;
+  // Physical pixels: the page may be zoomed beyond the window's DPI scale, so the pane's size
+  // must come from what the page really needs on screen.
+  const h = last ? Math.ceil((last.offsetTop + last.offsetHeight + 8) * window.devicePixelRatio) : 0;
   if (h > 0 && h !== reported) {
     reported = h;
     void api.paneContentHeight(h).catch(() => undefined);
@@ -236,5 +238,8 @@ async function start(): Promise<void> {
   const init = await api.paneReady();
   path = init.path;
   await refresh(init.focus ?? undefined);
+  // A height reported before the app knew this pane would have been dropped: say it again.
+  reported = 0;
+  queueReport();
 }
 void start();

@@ -100,7 +100,7 @@ struct Pane {
     ready: bool,
     /// The window's visible tab has notes.
     visible: bool,
-    /// Height of the strips in logical px (0 until the page reports it). The pane is only this
+    /// Height of the strips in physical px (0 until the page reports it). The pane is only this
     /// tall, so the desktop below it stays clickable.
     content_h: f64,
 }
@@ -631,8 +631,13 @@ fn place_pane(explorer: isize, restack: bool) {
     if pane.content_h > 0.0 {
         // Only as tall as the notes: a transparent window would swallow clicks meant for the
         // desktop icons beneath it.
-        let want = (pane.content_h * scale).ceil() as i32 + 2;
-        r.h = r.h.min(want.max(1));
+        // A long note may reach past the Explorer window, over the desktop icons, so the
+        // pane never needs a scroll bar; only the screen's work area limits it.
+        let mut want = (pane.content_h.ceil() as i32 + 2).max(1);
+        if let Some(a) = work {
+            want = want.min((a.y + a.h - r.y).max(1));
+        }
+        r.h = want;
     }
     let mut after = None;
     if show && restack {
@@ -1042,7 +1047,7 @@ pub fn pane_ready(app: &AppHandle, label: &str) -> PaneInit {
     PaneInit { path, focus: None }
 }
 
-/// The pane's page reports how tall its strips are (logical px); the pane shrinks to fit.
+/// The pane's page reports how tall its strips are (physical px); the pane fits that height.
 pub fn pane_content(label: &str, height: f64) {
     let Some(hub) = hub() else { return };
     if !height.is_finite() || height <= 0.0 {
