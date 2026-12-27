@@ -2,9 +2,12 @@
 #![cfg(windows)]
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT, SendInput, SetFocus,
+    GetLastInputInfo, INPUT, INPUT_0, INPUT_MOUSE, LASTINPUTINFO, MOUSEINPUT, SendInput, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GA_ROOT, GW_HWNDPREV, GetAncestor, GetClassNameW, GetForegroundWindow,
@@ -29,6 +32,31 @@ fn process_of(hwnd: HWND) -> u32 {
     // SAFETY: only reads window information.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
+}
+
+/// Lets the calling thread go before the ordinary work of other programs. For the threads that
+/// serve the notes: they have little to do, and a note must stay quick while a build or a video
+/// conversion keeps every processor busy.
+pub fn stay_quick() {
+    // SAFETY: changes the priority of the calling thread only.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+}
+
+/// True while the user is writing or clicking in a window of this program.
+pub fn in_use() -> bool {
+    const PAUSE: u32 = 1000;
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `last` has its size set; the calls only read information.
+    unsafe {
+        process_of(GetForegroundWindow()) == GetCurrentProcessId()
+            && GetLastInputInfo(&mut last).as_bool()
+            && GetTickCount().wrapping_sub(last.dwTime) < PAUSE
+    }
 }
 
 /// Brings a window of this program to the front with the keyboard.

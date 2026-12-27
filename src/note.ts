@@ -180,6 +180,11 @@ async function start(): Promise<void> {
     applyColour(n.colour);
     if (timer === 0 && !inUse) fill(n.html);
   });
+  // The caret is in place before the note gets the keyboard: not even the first letter is lost.
+  if (!quiet) {
+    use();
+    caretToEnd(editor);
+  }
   // The window is still hidden, so the page must not wait for an animation frame here.
   await api.revealNote(!quiet).catch(() => undefined);
   if (!quiet) startUse();

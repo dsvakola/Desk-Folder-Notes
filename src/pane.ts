@@ -4,6 +4,9 @@
 // The program tells the page what to show (`show`); the page draws it at once and reports how
 // tall it is (`report`). The pane is on screen only from then on. While it is hidden the page
 // gets no animation frames, so nothing on this path may wait for one.
+//
+// A new note gets the caret while it is drawn, and the pane gets the keyboard once that is
+// reported: so not even the first letter is lost.
 import * as api from "./api";
 import { COLOURS, colourAt } from "./colours";
 import { caretToEnd, EditorMenu, makeEditor, type MenuEntry } from "./editing";
@@ -29,6 +32,8 @@ const host = document.getElementById("strips") as HTMLElement;
 const strips = new Map<string, Strip>();
 let path = "";
 let turn = 0;
+/** The new note that holds the caret and waits for the keyboard. */
+let waiting: string | null = null;
 
 const stripAt = (el: Element | null | undefined): Strip | undefined =>
   strips.get(el?.closest<HTMLElement>(".strip")?.dataset.id ?? "");
@@ -43,10 +48,10 @@ function report(): void {
   // Physical pixels: the page may be zoomed beyond the window's DPI scale, so the pane's size
   // must come from what the page really needs on screen.
   const height = Math.ceil((last.offsetTop + last.offsetHeight + 8) * window.devicePixelRatio);
-  const now = `${height}|${path}`;
+  const now = `${height}|${waiting}|${path}`;
   if (height <= 0 || now === reported) return;
   reported = now;
-  void api.paneDrawn(path, height).catch(() => (reported = ""));
+  void api.paneDrawn(path, height, waiting).catch(() => (reported = ""));
 }
 const sizeWatcher = new ResizeObserver(report);
 
@@ -203,6 +208,11 @@ function show(f: api.PaneFolder): void {
     if (s.el === at) at = at.nextElementSibling;
     else host.insertBefore(s.el, at);
   }
+  const fresh = strips.get(f.caret ?? "");
+  waiting = fresh?.id ?? null;
+  if (fresh && document.activeElement !== fresh.el) caretToEnd(fresh.el);
+  // The program waits for an answer, also when the page looks the same as before.
+  reported = "";
   report();
 }
 

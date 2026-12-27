@@ -8,13 +8,16 @@
 //! Three threads take part, and none of them waits for the one that runs the windows while it
 //! holds a lock:
 //! - the watcher looks at Explorer and moves the panes along with it,
-//! - the pane worker decides which pane shows which folder, and builds panes,
+//! - the pane worker decides which pane shows which folder,
 //! - the window thread shows them and gives them the keyboard.
+//!
+//! A new pane is built on yet another thread, because that can take seconds on a busy computer.
 
-use crate::foreground::{CABINET, bring_forward, class_name};
+use crate::foreground::{self, CABINET, bring_forward, class_name};
 use crate::geometry::Rect;
 use crate::looks::Looks;
 use crate::notes::{Note, NoteKind};
+use crate::panes::{Pane, Panes};
 use crate::paths;
 use crate::state::AppState;
 use serde::Serialize;
@@ -42,9 +45,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GA_ROOT, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor,
     GetForegroundWindow, GetMessageW, GetParent, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, HWND_TOP, IsIconic, KillTimer, MSG, PostThreadMessageW,
-    SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer, SetWindowPos, TranslateMessage, WM_APP, WS_EX_TOPMOST,
+    GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindowVisible, KillTimer, MSG,
+    PostThreadMessageW, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer, SetWindowPos, TranslateMessage,
+    WM_APP, WS_EX_TOPMOST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUI_INMOVESIZE, GUITHREADINFO, GetGUIThreadInfo, GetWindowPlacement, IsZoomed,
@@ -53,7 +57,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Interface, PCWSTR, w};
 
-const PANE_PREFIX: &str = "pane-";
 /// Pane width as a share of the Explorer window, and its least width in logical pixels.
 const PANE_SHARE: f64 = 0.15;
 const PANE_MIN: f64 = 220.0;
@@ -125,37 +128,6 @@ fn tab_on_screen(tabs: &[Tab]) -> Option<&Tab> {
     }
 }
 
-/// The pane of one Explorer window.
-#[derive(Debug, Clone)]
-struct Pane {
-    label: String,
-    /// Its window (0 while that is still being built).
-    hwnd: isize,
-    /// Folder key whose notes the pane shows.
-    key: String,
-    /// The pane's page is loaded.
-    ready: bool,
-    /// The window's visible tab has notes.
-    visible: bool,
-    /// The pane is on screen.
-    shown: bool,
-    /// A hidden pane has been told to draw this folder's notes; it is shown when that is done.
-    drawing: Option<Instant>,
-    /// Height of the strips in physical px (0 until the page reports it). The pane is only this
-    /// tall, so the desktop below it stays clickable.
-    content_h: f64,
-}
-
-/// The ready-made pane.
-#[derive(Default)]
-struct Spare {
-    label: Option<String>,
-    /// Its window (0 while that is still being built).
-    hwnd: isize,
-    ready: bool,
-    counter: u32,
-}
-
 /// A new note that should get the keyboard as soon as its pane is on screen.
 #[derive(Debug, Clone)]
 struct Focus {
@@ -168,12 +140,8 @@ struct Focus {
 struct Hub {
     app: AppHandle,
     windows: Mutex<Vec<ExWin>>,
-    /// Panes by Explorer window.
-    panes: Mutex<HashMap<isize, Pane>>,
+    panes: Mutex<Panes>,
     focus: Mutex<Option<Focus>>,
-    /// A pane built in advance (hidden, page loaded), so a new Explorer window gets its
-    /// notes at once instead of after a web view has been created.
-    spare: Mutex<Spare>,
     /// Explorer windows narrowed to make room for their pane.
     shrunk: Mutex<HashMap<isize, Shrunk>>,
     /// True when the pane worker has something to do.
@@ -207,9 +175,8 @@ pub fn start(app: AppHandle) {
     let new = Hub {
         app,
         windows: Mutex::new(Vec::new()),
-        panes: Mutex::new(HashMap::new()),
+        panes: Mutex::new(Panes::default()),
         focus: Mutex::new(None),
-        spare: Mutex::new(Spare::default()),
         shrunk: Mutex::new(HashMap::new()),
         wanted: Mutex::new(false),
         bell: Condvar::new(),
@@ -218,8 +185,12 @@ pub fn start(app: AppHandle) {
     if HUB.set(new).is_err() {
         return;
     }
-    std::thread::spawn(pane_worker);
     std::thread::spawn(|| {
+        foreground::stay_quick();
+        pane_worker();
+    });
+    std::thread::spawn(|| {
+        foreground::stay_quick();
         // SAFETY: plain Win32 calls on this thread; the callbacks only run on it.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -324,7 +295,7 @@ unsafe extern "system" fn on_event(
 fn hide_pane(explorer: isize) {
     let Some(hub) = hub() else { return };
     let pane = hub.panes.lock().ok().and_then(|mut p| {
-        p.get_mut(&explorer).map(|e| {
+        p.of.get_mut(&explorer).map(|e| {
             e.shown = false;
             e.hwnd
         })
@@ -365,19 +336,9 @@ fn tracked(h: isize) -> bool {
     })
 }
 
-/// The windows of all panes, the ready-made one included.
+/// The windows of all panes, the ready-made ones included.
 fn pane_windows(hub: &Hub) -> HashSet<isize> {
-    let mut all: HashSet<isize> = hub
-        .panes
-        .lock()
-        .map(|p| p.values().map(|e| e.hwnd).collect())
-        .unwrap_or_default();
-    if let Ok(s) = hub.spare.lock()
-        && s.label.is_some()
-    {
-        all.insert(s.hwnd);
-    }
-    all
+    hub.panes.lock().map(|p| p.windows()).unwrap_or_default()
 }
 
 fn is_pane_window(h: isize) -> bool {
@@ -443,20 +404,6 @@ unsafe extern "system" fn on_timer(_hwnd: HWND, _msg: u32, id: usize, _time: u32
     }
     // SAFETY: runs on the watcher thread, which has COM started.
     unsafe { refresh() };
-}
-
-/// True unless the window in front is an Explorer window that has not said yet where it is.
-fn front_is_known(found: &[ExWin]) -> bool {
-    // SAFETY: the calls only read window information.
-    let top = unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() || !is_explorer_window(fg) {
-            return true;
-        }
-        let root = GetAncestor(fg, GA_ROOT);
-        if root.0.is_null() { fg } else { root }
-    };
-    found.iter().any(|w| w.hwnd == top.0 as isize && w.known)
 }
 
 // ---- looking at Explorer ------------------------------------------------------
@@ -580,7 +527,6 @@ unsafe fn refresh() {
     WATCH.with(|w| w.borrow_mut().looking = true);
     // SAFETY: COM is started on the watcher thread.
     let found = unsafe { enumerate() };
-    let known = front_is_known(&found);
     let pids: HashSet<u32> = found.iter().map(|w| w.pid).collect();
     let changed = hub.windows.lock().is_ok_and(|mut w| {
         let same = w.len() == found.len() && w.iter().zip(&found).all(|(a, b)| a.same_place(b));
@@ -591,7 +537,7 @@ unsafe fn refresh() {
     let first = WATCH.with(|w| {
         let mut w = w.borrow_mut();
         let first = w.looks.is_first();
-        w.looks.looked(Instant::now(), known);
+        w.looks.looked(Instant::now());
         w.looking = false;
         first
     });
@@ -728,8 +674,15 @@ fn place_pane(explorer: isize, restack: bool) {
     let Some(hub) = hub() else { return };
     let ex = HWND(explorer as *mut core::ffi::c_void);
     // SAFETY: reads window information only.
-    let (rect, iconic, work) =
-        unsafe { (visible_bounds(ex), IsIconic(ex).as_bool(), work_area(ex)) };
+    let (rect, iconic, there, work) = unsafe {
+        let there = IsWindowVisible(ex).as_bool();
+        (
+            visible_bounds(ex),
+            IsIconic(ex).as_bool(),
+            there,
+            work_area(ex),
+        )
+    };
     if let Ok(mut g) = hub.windows.lock()
         && let Some(w) = g.iter_mut().find(|w| w.hwnd == explorer)
     {
@@ -739,13 +692,15 @@ fn place_pane(explorer: isize, restack: bool) {
         w.iconic = iconic;
     }
     let Some(rect) = rect else { return };
-    let pane = hub.panes.lock().ok().and_then(|mut g| {
-        let e = g.get_mut(&explorer).filter(|e| e.ready && e.hwnd != 0)?;
-        e.shown = e.visible && e.drawing.is_none() && !iconic && rect.w > 0;
+    // Minimised, or just closing.
+    let on_screen = there && !iconic && rect.w > 0;
+    let pane = hub.panes.lock().ok().and_then(|mut p| {
+        let e = p.of.get_mut(&explorer).filter(|e| e.ready && e.hwnd != 0)?;
+        e.shown = e.visible && e.drawing.is_none() && on_screen;
         Some(e.clone())
     });
     let Some(pane) = pane else { return };
-    if !iconic && rect.w > 0 {
+    if on_screen {
         // SAFETY: works on the live Explorer window handle; every call may fail harmlessly.
         unsafe {
             if pane.visible {
@@ -1023,14 +978,24 @@ pub fn sync_async() {
     hub.bell.notify_all();
 }
 
-/// The one thread that assigns, builds and removes panes. Building a window waits for the
-/// window thread, so that thread cannot do this itself.
+/// The one thread that gives panes to Explorer windows and takes them away. It never waits for
+/// a pane to be built (see `build`).
 fn pane_worker() {
     let Some(hub) = hub() else { return };
+    build_spare(hub);
+    // When a pane last came, went or changed its folder.
+    let mut changed = Instant::now();
     loop {
-        let late = first_late(hub);
+        let upkeep = || {
+            let after = hub.panes.lock().ok()?.upkeep()?;
+            Some(after.saturating_sub(changed.elapsed()))
+        };
+        let pause = match (first_late(hub), upkeep()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let Ok(g) = hub.wanted.lock() else { return };
-        let g = match late {
+        let g = match pause {
             Some(pause) => hub
                 .bell
                 .wait_timeout_while(g, pause, |wanted| !*wanted)
@@ -1043,7 +1008,15 @@ fn pane_worker() {
         drop(g);
         show_late(hub);
         if wanted {
-            sync(hub);
+            if sync(hub) {
+                changed = Instant::now();
+            }
+        } else if upkeep().is_some_and(|left| left.is_zero()) {
+            // What the user is writing goes first; the next pause will do.
+            if !foreground::in_use() {
+                look_after_spares(hub);
+            }
+            changed = Instant::now();
         }
     }
 }
@@ -1051,7 +1024,7 @@ fn pane_worker() {
 /// How long until a pane has waited long enough for its page to draw.
 fn first_late(hub: &Hub) -> Option<Duration> {
     let panes = hub.panes.lock().ok()?;
-    let since = panes.values().filter_map(|e| e.drawing).min()?;
+    let since = panes.of.values().filter_map(|e| e.drawing).min()?;
     Some(DRAW_FOR.saturating_sub(since.elapsed()))
 }
 
@@ -1061,7 +1034,7 @@ fn show_late(hub: &Hub) {
         .panes
         .lock()
         .map(|mut p| {
-            p.iter_mut()
+            p.of.iter_mut()
                 .filter(|(_, e)| e.drawing.is_some_and(|t| t.elapsed() >= DRAW_FOR))
                 .map(|(h, e)| {
                     e.drawing = None;
@@ -1112,6 +1085,8 @@ pub struct PaneFolder {
     pub turn: u64,
     pub path: String,
     pub strips: Vec<Note>,
+    /// The new note that is to get the caret.
+    pub caret: Option<String>,
 }
 
 impl PaneFolder {
@@ -1124,10 +1099,16 @@ impl PaneFolder {
     }
 
     /// The notes of the folder with this key.
-    fn of(app: &AppHandle, key: &str) -> Self {
+    fn of(hub: &Hub, key: &str) -> Self {
         // Numbered before the notes are read: a higher number never holds older notes.
         let mut folder = Self::nothing();
-        folder.strips = app
+        folder.caret = hub
+            .focus
+            .lock()
+            .ok()
+            .and_then(|f| f.as_ref().filter(|w| w.key == key).map(|w| w.id.clone()));
+        folder.strips = hub
+            .app
             .state::<AppState>()
             .read_notes(|s| s.folder_strips(key).into_iter().cloned().collect())
             .unwrap_or_default();
@@ -1155,7 +1136,7 @@ fn tell_panes(key: Option<&str>, except: Option<&str>) {
         .panes
         .lock()
         .map(|p| {
-            p.values()
+            p.of.values()
                 .filter(|e| e.ready && !e.key.is_empty())
                 .filter(|e| key.is_none_or(|k| e.key == k) && Some(e.label.as_str()) != except)
                 .map(|e| (e.label.clone(), e.key.clone()))
@@ -1165,11 +1146,13 @@ fn tell_panes(key: Option<&str>, except: Option<&str>) {
     for (label, key) in panes {
         let _ = hub
             .app
-            .emit_to(&label, "pane-folder", PaneFolder::of(&hub.app, &key));
+            .emit_to(&label, "pane-folder", PaneFolder::of(hub, &key));
     }
 }
 
-fn sync(hub: &Hub) {
+/// Brings the panes in line with Explorer and the notes. Returns whether a pane came, went or
+/// changed its folder.
+fn sync(hub: &'static Hub) -> bool {
     let app = &hub.app;
     // Folders that have at least one note.
     let folders: HashSet<String> = app
@@ -1184,32 +1167,39 @@ fn sync(hub: &Hub) {
         .unwrap_or_default();
     let windows = hub.windows.lock().map(|g| g.clone()).unwrap_or_default();
     let alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
-    // First the windows that are gone: one of their panes can serve the next window.
-    retire_panes(hub, &alive);
+    // First the windows that are gone: their panes can serve the next ones.
+    let mut changed = retire_panes(hub, &alive);
     // A window that has not said yet where it is keeps its pane as it was for the moment.
     for w in windows.iter().filter(|w| w.known) {
         let Some(key) = w.active.as_ref().filter(|k| folders.contains(*k)) else {
             // No notes here: the pane goes.
             let left = hub.panes.lock().ok().and_then(|mut p| {
-                let e = p.get_mut(&w.hwnd)?;
+                let e = p.of.get_mut(&w.hwnd)?;
                 std::mem::take(&mut e.visible).then(|| e.label.clone())
             });
             if let Some(label) = left {
+                changed = true;
                 let _ = app.emit_to(&label, "pane-left", ());
             }
             continue;
         };
-        let missing = hub.panes.lock().is_ok_and(|p| !p.contains_key(&w.hwnd));
-        if missing && !give_pane(hub, w.hwnd) {
-            continue;
-        }
-        let tell = hub.panes.lock().ok().and_then(|mut p| {
-            let e = p.get_mut(&w.hwnd)?;
+        let Ok(mut panes) = hub.panes.lock() else {
+            return changed;
+        };
+        let to_build = if panes.of.contains_key(&w.hwnd) {
+            None
+        } else {
+            panes.give(w.hwnd)
+        };
+        let tell = panes.of.get_mut(&w.hwnd).and_then(|e| {
+            changed |= !e.visible;
             e.visible = true;
             if e.key == *key {
                 return None;
             }
+            changed = true;
             e.key.clone_from(key);
+            e.caret = None;
             if !e.shown {
                 // Not on screen yet: it appears once these notes are drawn, not the old ones.
                 e.drawing = Some(Instant::now());
@@ -1217,139 +1207,91 @@ fn sync(hub: &Hub) {
             }
             e.ready.then(|| e.label.clone())
         });
+        drop(panes);
+        if let Some(label) = to_build {
+            build(hub, label);
+        }
         if let Some(label) = tell {
             // The pane takes its place first, so the page is drawn at the right width.
             place_pane(w.hwnd, true);
-            let _ = app.emit_to(&label, "pane-folder", PaneFolder::of(app, key));
+            let _ = app.emit_to(&label, "pane-folder", PaneFolder::of(hub, key));
         }
     }
     place_everything(true);
     apply_focus(hub);
-    ensure_spare(hub);
+    changed
 }
 
-/// Takes away the panes of Explorer windows that are gone. One is kept as the ready-made
-/// pane when there is none: loading a new web view for every window takes far longer.
-fn retire_panes(hub: &Hub, alive: &HashSet<isize>) {
-    let gone: Vec<Pane> = hub
+/// Takes back the panes of Explorer windows that are gone. Returns whether there were any.
+fn retire_panes(hub: &Hub, alive: &HashSet<isize>) -> bool {
+    let back = hub
         .panes
         .lock()
-        .map(|mut p| {
-            let keys: Vec<isize> = p.keys().copied().filter(|h| !alive.contains(h)).collect();
-            keys.iter().filter_map(|h| p.remove(h)).collect()
-        })
+        .map(|mut p| p.retire(alive))
         .unwrap_or_default();
-    for pane in gone {
+    for (pane, kept) in &back {
         hide_window(pane.hwnd);
-        let keep = pane.ready
-            && hub.spare.lock().is_ok_and(|mut s| {
-                let free = s.label.is_none();
-                if free {
-                    s.label = Some(pane.label.clone());
-                    s.hwnd = pane.hwnd;
-                    s.ready = true;
-                }
-                free
-            });
-        if keep {
+        if *kept {
             let _ = hub
                 .app
                 .emit_to(&pane.label, "pane-folder", PaneFolder::nothing());
-        } else if let Some(w) = hub.app.get_webview_window(&pane.label) {
-            let _ = w.destroy();
+        } else {
+            close_pane(hub, &pane.label);
         }
     }
     if let Ok(mut g) = hub.shrunk.lock() {
         g.retain(|h, _| alive.contains(h));
     }
+    !back.is_empty()
 }
 
-fn new_pane(label: String, hwnd: isize, ready: bool) -> Pane {
-    Pane {
-        label,
-        hwnd,
-        key: String::new(),
-        ready,
-        visible: false,
-        shown: false,
-        drawing: None,
-        content_h: 0.0,
+fn close_pane(hub: &Hub, label: &str) {
+    if let Some(w) = hub.app.get_webview_window(label) {
+        let _ = w.destroy();
     }
 }
 
-fn next_label(hub: &Hub) -> Option<String> {
-    let mut s = hub.spare.lock().ok()?;
-    s.counter += 1;
-    Some(format!("{PANE_PREFIX}{}", s.counter))
+/// Has the next ready-made pane built when there is none, or closes one that is not needed.
+fn look_after_spares(hub: &'static Hub) {
+    let surplus = hub.panes.lock().ok().and_then(|mut p| p.surplus());
+    match surplus {
+        Some(pane) => close_pane(hub, &pane.label),
+        None => build_spare(hub),
+    }
 }
 
-/// Gives an Explorer window its pane: the ready-made one, or else a new one.
-fn give_pane(hub: &Hub, explorer: isize) -> bool {
-    let label = {
-        // The pane changes hands while the list is locked, and a new one is listed before it
-        // is built: its page can report at any moment and must be found.
+fn build_spare(hub: &'static Hub) {
+    if let Some(label) = hub.panes.lock().ok().map(|mut p| p.add_spare()) {
+        build(hub, label);
+    }
+}
+
+/// Builds a pane that is listed already, on a thread of its own. Building waits for the window
+/// thread and for the web view; when the computer is busy that takes seconds, in which the
+/// other panes must still come and go with their windows.
+fn build(hub: &'static Hub, label: String) {
+    std::thread::spawn(move || {
+        let built = build_pane(&hub.app, &label);
         let Ok(mut panes) = hub.panes.lock() else {
-            return false;
+            return;
         };
-        if let Some(pane) = take_spare(hub) {
-            panes.insert(explorer, pane);
-            return true;
-        }
-        let Some(label) = next_label(hub) else {
-            return false;
+        let Some(window) = built else {
+            // Not tried again before something happens to an Explorer window.
+            panes.forget(&label);
+            return;
         };
-        panes.insert(explorer, new_pane(label.clone(), 0, false));
-        label
-    };
-    let built = build_pane(&hub.app, &label);
-    let Ok(mut panes) = hub.panes.lock() else {
-        return false;
-    };
-    match (built, panes.get_mut(&explorer)) {
-        (Some(h), Some(pane)) => {
-            pane.hwnd = h;
-            true
+        let listed = panes
+            .find(&label)
+            .map(|(_, pane)| pane.hwnd = window)
+            .is_some();
+        drop(panes);
+        if listed {
+            sync_async();
+        } else {
+            // Not needed any more: its Explorer window was closed in the meantime.
+            close_pane(hub, &label);
         }
-        _ => {
-            panes.remove(&explorer);
-            false
-        }
-    }
-}
-
-/// Takes the ready-made pane. While its page is still loading it is taken as well: it will be
-/// ready before a new one could be.
-fn take_spare(hub: &Hub) -> Option<Pane> {
-    let mut s = hub.spare.lock().ok()?;
-    if s.hwnd == 0 {
-        return None;
-    }
-    let label = s.label.take()?;
-    let pane = new_pane(label, s.hwnd, s.ready);
-    s.hwnd = 0;
-    s.ready = false;
-    Some(pane)
-}
-
-/// Builds the next ready-made pane when there is none.
-fn ensure_spare(hub: &Hub) {
-    if hub.spare.lock().is_ok_and(|s| s.label.is_some()) {
-        return;
-    }
-    let Some(label) = next_label(hub) else { return };
-    // Its page may load before `build_pane` returns, so its name is known beforehand.
-    if let Ok(mut s) = hub.spare.lock() {
-        s.label = Some(label.clone());
-        s.hwnd = 0;
-        s.ready = false;
-    }
-    let built = build_pane(&hub.app, &label);
-    if let Ok(mut s) = hub.spare.lock() {
-        match built {
-            Some(h) => s.hwnd = h,
-            None => s.label = None,
-        }
-    }
+    });
 }
 
 /// The pane's page has loaded. Returns what it has to draw.
@@ -1357,17 +1299,13 @@ pub fn pane_ready(label: &str) -> PaneFolder {
     let Some(hub) = hub() else {
         return PaneFolder::nothing();
     };
-    if let Ok(mut s) = hub.spare.lock()
-        && s.label.as_deref() == Some(label)
-    {
-        s.ready = true;
-        return PaneFolder::nothing();
-    }
     let mine = hub.panes.lock().ok().and_then(|mut p| {
-        let (h, e) = p.iter_mut().find(|(_, e)| e.label == label)?;
+        let (h, e) = p.find(label)?;
         e.ready = true;
+        // A ready-made one has nothing to draw yet.
+        let h = h?;
         e.drawing = (!e.shown).then(Instant::now);
-        Some((*h, e.key.clone()))
+        Some((h, e.key.clone()))
     });
     let Some((explorer, key)) = mine else {
         return PaneFolder::nothing();
@@ -1376,12 +1314,12 @@ pub fn pane_ready(label: &str) -> PaneFolder {
     place_pane(explorer, true);
     // The worker shows the pane even if its page never reports.
     sync_async();
-    PaneFolder::of(&hub.app, &key)
+    PaneFolder::of(hub, &key)
 }
 
-/// The pane's page has drawn the notes of `path`; its strips are `height` physical px tall.
-/// The pane fits that height.
-pub fn pane_drawn(label: &str, path: &str, height: f64) {
+/// The pane's page has drawn the notes of `path`; its strips are `height` physical px tall, and
+/// the caret is in the new note `caret` if there is one. The pane fits that height.
+pub fn pane_drawn(label: &str, path: &str, height: f64, caret: Option<String>) {
     let Some(hub) = hub() else { return };
     if !height.is_finite() || height <= 0.0 {
         return;
@@ -1390,7 +1328,7 @@ pub fn pane_drawn(label: &str, path: &str, height: f64) {
     let Ok(mut panes) = hub.panes.lock() else {
         return;
     };
-    let Some((&explorer, e)) = panes.iter_mut().find(|(_, e)| e.label == label) else {
+    let Some((Some(explorer), e)) = panes.find(label) else {
         return;
     };
     if e.key != key {
@@ -1400,17 +1338,19 @@ pub fn pane_drawn(label: &str, path: &str, height: f64) {
         drop(panes);
         let _ = hub
             .app
-            .emit_to(label, "pane-folder", PaneFolder::of(&hub.app, &key));
+            .emit_to(label, "pane-folder", PaneFolder::of(hub, &key));
         return;
     }
     let first = e.drawing.take().is_some();
     let other = (e.content_h - height).abs() >= 0.5;
     e.content_h = height;
+    let ready = caret.is_some();
+    e.caret = caret;
     drop(panes);
     if first || other {
         place_pane(explorer, first);
     }
-    if first {
+    if first || ready {
         apply_focus(hub);
     }
 }
@@ -1429,22 +1369,23 @@ pub fn focus_note(note: &Note) {
     }
 }
 
-/// Gives the keyboard to the note that waits for it, once its pane is on screen.
+/// Gives the keyboard to the note that waits for it, once its pane is on screen and the caret is
+/// in the note: what is typed from then on arrives there from the first letter.
 fn apply_focus(hub: &Hub) {
     let Some(wish) = hub.focus.lock().ok().and_then(|f| f.clone()) else {
         return;
     };
     let late = wish.asked.elapsed() >= FOCUS_FOR;
     let pane = hub.panes.lock().ok().and_then(|p| {
-        // The same folder can be open twice: the window in front is the one that was clicked.
-        let mut fits: Vec<(&isize, &Pane)> = p
-            .iter()
-            .filter(|(_, e)| e.key == wish.key && e.ready && e.shown && e.hwnd != 0)
-            .collect();
+        let has_caret = |e: &Pane| e.caret.as_ref() == Some(&wish.id);
         // SAFETY: only reads which window is in front.
         let front = unsafe { GetForegroundWindow() }.0 as isize;
-        fits.sort_by_key(|(h, e)| **h != front && e.hwnd != front);
-        fits.first().map(|(_, e)| (e.label.clone(), e.hwnd))
+        // The same folder can be open twice: the window in front is the one that was clicked.
+        p.of.iter()
+            .filter(|(_, e)| e.visible && e.key == wish.key)
+            .min_by_key(|(h, e)| (**h != front && e.hwnd != front, !has_caret(e)))
+            .filter(|(_, e)| e.shown && has_caret(e))
+            .map(|(_, e)| (e.label.clone(), e.hwnd))
     });
     if pane.is_none() && !late {
         return;
@@ -1478,11 +1419,6 @@ pub fn give_keyboard(app: &AppHandle, label: &str, hwnd: isize) {
 }
 
 // ---- facts for the rest of the app -------------------------------------------------------------
-
-/// Whether a window (by its label) is a pane.
-pub fn is_pane(label: &str) -> bool {
-    label.starts_with(PANE_PREFIX)
-}
 
 /// Whether an Explorer window has this folder open in any tab.
 pub fn is_open(folder: &str) -> bool {

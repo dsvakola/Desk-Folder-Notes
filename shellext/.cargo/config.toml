@@ -1,4 +1,5 @@
 # The component carries the C runtime inside it. Many PCs do not have the Visual C++ runtime
 # installed; Windows could not load the component there, and the command would be missing.
+# Warning 4104 is about import libraries, which nobody makes for this component.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4104"]

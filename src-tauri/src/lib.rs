@@ -15,6 +15,7 @@ mod migrate;
 mod notebook;
 mod notes;
 mod package;
+mod panes;
 mod paths;
 mod requests;
 mod settings;
@@ -139,6 +140,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            foreground::stay_quick();
             let data_dir = app.path().app_data_dir()?;
             // Notes made under the earlier name ("Memory Notes") come along on the first start.
             migrate::from_earlier_name(&data_dir);
@@ -174,7 +176,7 @@ pub fn run() {
                     let _ = window.hide();
                 }
                 // A pane comes and goes with its folder window, not by Alt+F4.
-                if explorer::is_pane(window.label()) {
+                if panes::is_pane(window.label()) {
                     api.prevent_close();
                 }
             }

@@ -2,8 +2,8 @@
 //!
 //! Windows says that something happened to an Explorer window, not what. A new window is
 //! announced before Explorer can be asked which folder it shows, and a window that goes to
-//! another folder may name the old one for a moment. So every event starts a series of looks,
-//! close together at first, which ends once the window in front has said where it is.
+//! another folder may name the old one for a moment, or for seconds when the computer is busy.
+//! So every event starts a series of looks, close together at first.
 
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,6 @@ const PAUSES: [Duration; 15] = [
     ms(1250),
     ms(1750),
 ];
-/// Every series has at least this many looks (one second), as the first may come too early.
-const AT_LEAST: usize = 8;
 /// Two looks are never closer together than this, however many events arrive.
 const APART: Duration = ms(40);
 /// Looks after the program starts, while Windows may still be opening Explorer windows.
@@ -71,9 +69,8 @@ impl Looks {
         self.series = Some(self.series.map_or(at, |s| s.min(at)));
     }
 
-    /// A look was made. `known` tells whether the Explorer window in front (if there is one)
-    /// has said which folder it shows.
-    pub fn looked(&mut self, now: Instant, known: bool) {
+    /// A look was made.
+    pub fn looked(&mut self, now: Instant) {
         self.last = Some(now);
         if self.start.is_some_and(|t| t <= now) {
             self.start_left = self.start_left.saturating_sub(1);
@@ -81,11 +78,7 @@ impl Looks {
         }
         if self.series.is_some_and(|t| t <= now) {
             self.made += 1;
-            let more = !known || self.made < AT_LEAST;
-            self.series = PAUSES
-                .get(self.made)
-                .filter(|_| more)
-                .map(|p| now + (*p).max(APART));
+            self.series = PAUSES.get(self.made).map(|p| now + (*p).max(APART));
         }
     }
 
@@ -108,7 +101,7 @@ mod tests {
     use super::*;
 
     /// Runs the looks until they end or `until`, and returns when they were made (ms).
-    fn run(l: &mut Looks, t0: Instant, until: u64, known_from: u64) -> Vec<u64> {
+    fn run(l: &mut Looks, t0: Instant, until: u64) -> Vec<u64> {
         let mut at = Vec::new();
         while let Some(t) = l.next() {
             let off = t.saturating_duration_since(t0).as_millis() as u64;
@@ -116,7 +109,7 @@ mod tests {
                 break;
             }
             at.push(off);
-            l.looked(t, off >= known_from);
+            l.looked(t);
         }
         at
     }
@@ -125,11 +118,10 @@ mod tests {
     fn an_event_is_looked_at_once_even_just_after_the_start() {
         let t0 = Instant::now();
         let mut l = Looks::begin(t0);
-        run(&mut l, t0, 1500, 0);
-        // The series is over; only the slow looks after the start are left.
-        let left = l.next().unwrap() - t0;
-        assert!(left > ms(2000));
-        let now = t0 + ms(1600);
+        run(&mut l, t0, 3000);
+        // The next look is a long way off.
+        let now = t0 + ms(3010);
+        assert!(l.next().unwrap() - now > ms(500));
         l.event(now);
         assert!(l.next().unwrap() - now <= ms(20));
     }
@@ -140,7 +132,7 @@ mod tests {
         let mut l = Looks::default();
         l.event(t0);
         // Explorer names the folder 700 ms after the window appears.
-        let at = run(&mut l, t0, 60_000, 700);
+        let at = run(&mut l, t0, 60_000);
         let found = at.iter().find(|t| **t >= 700).unwrap();
         assert!(found - 700 <= 250, "found at {found}");
         // No gap in the first second is longer than a quarter of a second.
@@ -155,13 +147,10 @@ mod tests {
         let mut l = Looks::default();
         assert_eq!(l.next(), None);
         l.event(t0);
-        let known = run(&mut l, t0, 60_000, 0);
-        assert_eq!(known.len(), AT_LEAST);
-        assert!(*known.last().unwrap() <= 1200);
-        // This PC and the like never name a folder: that series ends as well.
-        l.event(t0 + ms(10_000));
-        let never = run(&mut l, t0, 60_000, u64::MAX);
-        assert_eq!(never.len(), PAUSES.len());
+        let at = run(&mut l, t0, 60_000);
+        assert_eq!(at.len(), PAUSES.len());
+        // Late enough for a busy computer.
+        assert!((5000..=8000).contains(at.last().unwrap()));
         assert_eq!(l.next(), None);
     }
 
@@ -174,7 +163,7 @@ mod tests {
         for i in 0..500u64 {
             let now = t0 + ms(i * 2);
             if l.next().is_some_and(|t| t <= now) {
-                l.looked(now, true);
+                l.looked(now);
                 looks += 1;
             }
             l.event(now);
@@ -186,7 +175,7 @@ mod tests {
     fn the_first_minute_is_watched() {
         let t0 = Instant::now();
         let mut l = Looks::begin(t0);
-        let at = run(&mut l, t0, 600_000, 0);
+        let at = run(&mut l, t0, 600_000);
         assert!(*at.last().unwrap() >= 55_000 && *at.last().unwrap() <= 65_000);
         assert_eq!(l.next(), None);
     }
@@ -197,7 +186,7 @@ mod tests {
         let mut l = Looks::default();
         l.event(t0);
         assert!(l.is_first());
-        l.looked(t0 + ms(15), true);
+        l.looked(t0 + ms(15));
         assert!(!l.is_first());
         l.event(t0 + ms(30));
         assert!(l.is_first());

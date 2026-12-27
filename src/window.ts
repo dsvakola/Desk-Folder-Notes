@@ -21,9 +21,10 @@ const sleep = (ms: number): Promise<void> => new Promise((done) => window.setTim
 
 let writing = 0;
 /**
- * Puts the caret into a new note and sees to it that it stays there for a moment: Explorer may
- * still be closing its right-click menu, and take the keyboard back. Ends as soon as the user
- * types or clicks. `place` finds the note's text (it may not be in the page yet).
+ * Puts the caret into a new note, then asks for the keyboard, and sees to it that both stay for
+ * a moment: Explorer may still be closing its right-click menu, and take the keyboard back. Ends
+ * as soon as the user types or clicks. `place` finds the note's text (it may not be in the page
+ * yet).
  */
 export async function startWriting(place: () => HTMLElement | null | undefined): Promise<void> {
   const turn = ++writing;
@@ -34,9 +35,9 @@ export async function startWriting(place: () => HTMLElement | null | undefined):
   for (const pause of [0, 60, 100, 160, 250, 400]) {
     if (pause > 0) await sleep(pause);
     if (over.signal.aborted || turn !== writing) break;
-    if (!document.hasFocus()) await takeFocus().catch(() => undefined);
     const el = place();
-    if (el && document.activeElement !== el && !over.signal.aborted) caretToEnd(el);
+    if (el && document.activeElement !== el) caretToEnd(el);
+    if (!document.hasFocus()) await takeFocus().catch(() => undefined);
   }
   over.abort();
 }

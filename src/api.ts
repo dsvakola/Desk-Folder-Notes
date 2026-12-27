@@ -71,6 +71,8 @@ export interface PaneFolder {
   /** The folder ("" when the pane has nothing to show). */
   path: string;
   strips: Note[];
+  /** The new note that is to get the caret. */
+  caret: string | null;
 }
 
 export type LinkKind = "website" | "email";
@@ -88,9 +90,10 @@ export const addStrip = (path: string, after?: string, colour?: number): Promise
   invoke("add_strip", { path, after: after ?? null, colour: colour ?? null });
 /** Tells the program that this pane's page is loaded; resolves to what it has to show. */
 export const paneReady = (): Promise<PaneFolder> => invoke("pane_ready");
-/** The notes of `path` are drawn and need `height` physical pixels; the pane can be shown. */
-export const paneDrawn = (path: string, height: number): Promise<void> =>
-  invoke("pane_drawn", { path, height });
+/** The notes of `path` are drawn and need `height` physical pixels: the pane can be shown.
+    `caret` is the new note that holds the caret: the pane can be given the keyboard. */
+export const paneDrawn = (path: string, height: number, caret: string | null): Promise<void> =>
+  invoke("pane_drawn", { path, height, caret });
 /** Shows this note's window: in front and ready to type in, or quietly on the desktop. */
 export const revealNote = (focus: boolean): Promise<void> => invoke("reveal_note", { focus });
 /** Brings this window to the front with the keyboard, unless another program is in use. */

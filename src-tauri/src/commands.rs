@@ -145,10 +145,10 @@ pub fn pane_ready(window: WebviewWindow) -> PaneFolder {
 }
 
 /// A pane's page has drawn the notes of `path`. The pane gets their height, so that it covers
-/// no more of the desktop than they do.
+/// no more of the desktop than they do. `caret` is the new note that is ready for the keyboard.
 #[tauri::command]
-pub fn pane_drawn(window: WebviewWindow, path: String, height: f64) {
-    explorer::pane_drawn(window.label(), &path, height);
+pub fn pane_drawn(window: WebviewWindow, path: String, height: f64, caret: Option<String>) {
+    explorer::pane_drawn(window.label(), &path, height, caret);
 }
 
 #[tauri::command]
