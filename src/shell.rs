@@ -91,8 +91,11 @@ impl Shell {
     /// Goes to another folder in the same tab.
     pub fn go(&self, from: &Folder, to: &Path) -> Result<()> {
         let url = VARIANT::from(BSTR::from(to.to_string_lossy().as_ref()));
-        // SAFETY: COM call on this thread.
-        unsafe { from.browser.Navigate2(&url, None, None, None, None) }
+        // Explorer is another process: every argument has to be there, if only empty.
+        let none = VARIANT::default();
+        let no = Some(&raw const none);
+        // SAFETY: COM call on this thread; the values live through it.
+        unsafe { from.browser.Navigate2(&url, no, no, no, no) }
     }
 
     /// Explorer's own scripting object: what it starts is started by Explorer itself.

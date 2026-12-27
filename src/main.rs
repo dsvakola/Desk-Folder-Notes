@@ -793,44 +793,64 @@ impl Check {
         Ok(())
     }
 
-    fn all(&mut self, short: bool) -> Fallible<()> {
-        self.start("start 1")?;
+    /// One part of the check; when it cannot be made, the next ones still are.
+    fn part(&mut self, what: &str, f: impl FnOnce(&mut Self) -> Fallible<()>) {
+        if let Err(e) = f(self) {
+            self.r
+                .check(&format!("{what}: could be checked"), false, &e.to_string());
+            self.close();
+        }
+    }
+
+    fn all(&mut self, short: bool) {
+        self.part("start 1", |c| c.start("start 1"));
         for (n, w) in win::notes(self.pid).iter().enumerate() {
             self.picture_of(w, &format!("start-note-{n}"));
         }
         self.r
             .say(format!("windows of the program: {}", win::count(self.pid)));
-        self.open_many("open", if short { 4 } else { 8 }, true)?;
-        self.wander("go to a folder", if short { 3 } else { 5 })?;
+        let (many, few) = if short { (4, 3) } else { (8, 5) };
+        self.part("open", |c| c.open_many("open", many, true));
+        self.part("go to a folder", |c| c.wander("go to a folder", few));
         let first = format!("first note {LETTERS}");
-        self.new_in_folder("new note in a folder without notes", "Five", &first, 15)?;
-        self.pane_menu("right-click in the pane", "Five");
-        self.close();
+        self.part("new note", |c| {
+            c.new_in_folder("new note in a folder without notes", "Five", &first, 15)?;
+            c.pane_menu("right-click in the pane", "Five");
+            c.close();
+            Ok(())
+        });
         let more = format!("one more {LETTERS}");
-        self.new_in_folder("new note in a folder with notes", "One", &more, 15)?;
-        self.close();
-        self.on_desktop()?;
-        self.at_rest()?;
+        self.part("second new note", |c| {
+            c.new_in_folder("new note in a folder with notes", "One", &more, 15)?;
+            c.close();
+            Ok(())
+        });
+        self.part("desktop notes", Self::on_desktop);
+        self.part("at rest", Self::at_rest);
 
         // The same while the computer is as busy as during a build.
         let load = load::Load::start(&self.root);
         nap(1500);
-        self.open_many("busy, open", 4, false)?;
-        self.wander("busy, go to a folder", 3)?;
+        self.part("busy, open", |c| c.open_many("busy, open", 4, false));
+        self.part("busy, go to a folder", |c| {
+            c.wander("busy, go to a folder", 3)
+        });
         let long = format!("written while the computer is busy {LETTERS} {LETTERS} {LETTERS}");
-        self.new_in_folder("busy, new note", "Six", &long, 30)?;
-        self.pane_menu("busy, right-click", "Six");
-        self.close();
+        self.part("busy, new note", |c| {
+            c.new_in_folder("busy, new note", "Six", &long, 30)?;
+            c.pane_menu("busy, right-click", "Six");
+            c.close();
+            Ok(())
+        });
         drop(load);
         nap(1500);
 
         if !short {
             for n in 2..=3 {
                 self.quit();
-                self.start(&format!("start {n}"))?;
+                self.part(&format!("start {n}"), |c| c.start(&format!("start {n}")));
             }
         }
-        Ok(())
     }
 }
 
@@ -890,15 +910,12 @@ fn run(a: &[String]) -> Fallible<bool> {
         pid: 0,
         scale: f64::from(dpi) / 96.0,
     };
-    let done = c.all(short);
+    c.all(short);
     c.shell.close_tests();
     c.quit();
     let _ = c.shell.clear_desktop(false);
     nap(500);
     win::to_front(before);
-    if let Err(e) = &done {
-        c.r.check("all checks could be made", false, &e.to_string());
-    }
     let failed = c.r.failed.clone();
     c.r.say(if failed.is_empty() {
         "ALL PASSED".to_string()
