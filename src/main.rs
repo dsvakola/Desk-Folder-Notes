@@ -1,0 +1,1134 @@
+//! Checks Desk & Folder Notes on a real PC: opens folder windows, makes notes, types, uses the
+//! right-click menus, and measures how long everything takes. It works on its own test folders
+//! and with its own copy of the program (another identifier), never with the user's notes.
+//!
+//!   dfn-check run  <name> <exe> <identifier> <root> <out> [short]
+//!   dfn-check menu <exe folder> <data folder> <root> <out>
+
+mod load;
+mod notice;
+mod shell;
+mod win;
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+use win::Win;
+use windows::Win32::Foundation::{CloseHandle, FILETIME, LPARAM, RECT, WPARAM};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, SetThreadPriority,
+    THREAD_PRIORITY_HIGHEST,
+};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMenuItemCount, GetMenuItemRect, GetMenuState, GetMenuStringW, GetShellWindow, HMENU,
+    MF_BYPOSITION, MF_HILITE, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+};
+use windows::core::PWSTR;
+
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+const ENTRY: &str = "New Desk & Folder Note";
+const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+const fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn nap(n: u64) {
+    std::thread::sleep(ms(n));
+}
+
+fn show(d: Option<Duration>) -> String {
+    d.map_or_else(|| "never".into(), |d| format!("{} ms", d.as_millis()))
+}
+
+struct Report {
+    name: String,
+    out: PathBuf,
+    file: fs::File,
+    failed: Vec<String>,
+}
+
+impl Report {
+    fn new(name: &str, out: &Path) -> Fallible<Self> {
+        fs::create_dir_all(out)?;
+        Ok(Self {
+            name: name.into(),
+            out: out.into(),
+            file: fs::File::create(out.join(format!("{name}.txt")))?,
+            failed: Vec::new(),
+        })
+    }
+    fn say(&mut self, line: impl AsRef<str>) {
+        println!("[{}] {}", self.name, line.as_ref());
+        let _ = writeln!(self.file, "{}", line.as_ref());
+        let _ = self.file.flush();
+    }
+    fn check(&mut self, what: &str, good: bool, more: &str) {
+        self.say(format!(
+            "{} {what}{}{more}",
+            if good { "PASS" } else { "FAIL" },
+            if more.is_empty() { "" } else { ": " }
+        ));
+        if !good {
+            self.failed.push(what.into());
+        }
+    }
+    fn picture(&mut self, area: win::Area, name: &str) {
+        let file = self.out.join(format!("{}-{name}.png", self.name));
+        if let Err(e) = win::capture(area, &file) {
+            self.say(format!("   no picture {name}: {e}"));
+        }
+    }
+    /// The PC is in use by somebody: wait until it is not.
+    fn calm(&mut self) {
+        if win::touched() {
+            self.say("   (the mouse or keyboard was used by somebody else: waiting)");
+            while win::idle() < 8.0 {
+                nap(300);
+            }
+            win::mark_own();
+        }
+    }
+}
+
+/// The full name of a folder that exists (Windows may hand out the short form of TEMP).
+fn long_name(p: &str) -> Fallible<PathBuf> {
+    let full = fs::canonicalize(p)?;
+    let text = full.to_string_lossy();
+    Ok(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text)))
+}
+
+fn folder(root: &Path, name: &str) -> PathBuf {
+    root.join("folders").join(name)
+}
+
+/// Test folders, and the notes and settings the test copy starts with.
+fn prepare(root: &Path, data: &Path) -> Fallible<()> {
+    for name in [
+        "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+    ] {
+        let f = folder(root, name);
+        fs::create_dir_all(&f)?;
+        for n in 1..=3 {
+            fs::write(f.join(format!("{name} file {n}.txt")), "test")?;
+        }
+    }
+    fs::create_dir_all(data)?;
+    let settings = serde_json::json!({
+        "contextMenuEnabled": false, "autostartEnabled": false, "firstRunDone": true,
+        "backupEnabled": false, "backupPath": root.join("backup").to_string_lossy(),
+    });
+    fs::write(
+        data.join("settings.json"),
+        serde_json::to_vec_pretty(&settings)?,
+    )?;
+    let mut notes = Vec::new();
+    let mut add = |id: &str, kind: &str, path: &Path, text: &str, colour: u8, x: i32| {
+        let n = notes.len() as u64 + 1;
+        notes.push(serde_json::json!({
+            "id": id, "kind": kind, "path": path.to_string_lossy(),
+            "html": text, "text": text, "colour": colour, "open": true,
+            "x": x, "y": 260, "width": 300.0, "height": 240.0, "placed": kind == "desktop",
+            "order": 0.0, "created": 1_760_000_000_000u64 + n, "updated": 1_760_000_000_000u64 + n,
+            "deleted": 0,
+        }));
+    };
+    let none = PathBuf::new();
+    add(
+        "c1",
+        "desktop",
+        &none,
+        "First desktop note of the check",
+        0,
+        500,
+    );
+    add(
+        "c2",
+        "desktop",
+        &none,
+        "Second desktop note of the check",
+        3,
+        1150,
+    );
+    for (i, name) in ["One", "Two", "Three", "Four"].iter().enumerate() {
+        let f = folder(root, name);
+        let text = format!("What folder {name} is for");
+        add(&format!("f{i}a"), "folder", &f, &text, 1, 0);
+        add(
+            &format!("f{i}b"),
+            "folder",
+            &f,
+            "And what to do next in it",
+            2,
+            0,
+        );
+    }
+    let all = serde_json::json!({ "version": 1, "notes": notes });
+    fs::write(data.join("notes.json"), serde_json::to_vec_pretty(&all)?)?;
+    Ok(())
+}
+
+/// The texts saved for a folder (None: for the desktop).
+fn saved(data: &Path, folder: Option<&Path>) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(data.join("notes.json")) else {
+        return Vec::new();
+    };
+    let Ok(all) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let of = |n: &serde_json::Value| match folder {
+        None => n["kind"] == "desktop",
+        Some(f) => {
+            n["kind"] == "folder"
+                && n["path"]
+                    .as_str()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(&f.to_string_lossy()))
+        }
+    };
+    all["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| of(n) && n["deleted"] == 0)
+        .map(|n| {
+            n["text"]
+                .as_str()
+                .unwrap_or_default()
+                .replace('\u{a0}', " ")
+        })
+        .collect()
+}
+
+/// Waits until a text has been saved.
+fn wait_saved(data: &Path, folder: Option<&Path>, text: &str) -> Option<Duration> {
+    win::wait(ms(6000), || {
+        nap(20);
+        saved(data, folder)
+            .iter()
+            .any(|t| t.contains(text))
+            .then_some(())
+    })
+    .map(|(_, t)| t)
+}
+
+fn cpu_ms(pid: u32) -> f64 {
+    let (mut a, mut b, mut k, mut u) = <(FILETIME, FILETIME, FILETIME, FILETIME)>::default();
+    // SAFETY: reads the times of a process.
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return 0.0;
+        };
+        let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
+        let _ = CloseHandle(p);
+    }
+    let v = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime)) as f64;
+    (v(k) + v(u)) / 10_000.0
+}
+
+fn image_of(pid: u32) -> String {
+    let mut b = [0u16; 1024];
+    let mut n = b.len() as u32;
+    // SAFETY: reads the path of a process.
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        if r.is_err() {
+            return String::new();
+        }
+    }
+    String::from_utf16_lossy(&b[..n as usize])
+}
+
+fn desktop_window() -> isize {
+    // SAFETY: plain call.
+    unsafe { GetShellWindow().0 as isize }
+}
+
+/// Middle value and largest value.
+fn spread(mut v: Vec<u128>) -> String {
+    if v.is_empty() {
+        return "no values".into();
+    }
+    v.sort_unstable();
+    format!(
+        "middle {} ms, longest {} ms",
+        v[v.len() / 2],
+        v[v.len() - 1]
+    )
+}
+
+/// The entries of an open menu: text and place on screen.
+struct Popup {
+    window: isize,
+    handle: HMENU,
+}
+
+impl Popup {
+    fn of(pid: u32) -> Option<Self> {
+        const MN_GETHMENU: u32 = 0x01E1;
+        let w = win::visible(Some(pid))
+            .into_iter()
+            .find(|w| w.class == "#32768")?;
+        let mut h = 0usize;
+        // SAFETY: a query with a time limit.
+        unsafe {
+            SendMessageTimeoutW(
+                win::hwnd(w.h),
+                MN_GETHMENU,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                2000,
+                Some(&mut h),
+            )
+        };
+        (h != 0).then_some(Self {
+            window: w.h,
+            handle: HMENU(h as *mut core::ffi::c_void),
+        })
+    }
+    fn items(&self) -> Vec<(u32, String, win::Area)> {
+        let mut out = Vec::new();
+        // SAFETY: reads a menu.
+        unsafe {
+            for i in 0..GetMenuItemCount(Some(self.handle)).max(0) as u32 {
+                let mut b = [0u16; 128];
+                let n = GetMenuStringW(self.handle, i, Some(&mut b), MF_BYPOSITION);
+                let mut r = RECT::default();
+                if n > 0 && GetMenuItemRect(None, self.handle, i, &mut r).is_ok() {
+                    let area = win::Area {
+                        x: r.left,
+                        y: r.top,
+                        w: r.right - r.left,
+                        h: r.bottom - r.top,
+                    };
+                    out.push((i, String::from_utf16_lossy(&b[..n as usize]), area));
+                }
+            }
+        }
+        out
+    }
+    fn lit(&self, i: u32) -> bool {
+        // SAFETY: reads a menu.
+        let s = unsafe { GetMenuState(self.handle, i, MF_BYPOSITION) };
+        s != u32::MAX && s & MF_HILITE.0 != 0
+    }
+}
+
+struct Check {
+    r: Report,
+    exe: PathBuf,
+    root: PathBuf,
+    data: PathBuf,
+    shell: shell::Shell,
+    child: Option<Child>,
+    pid: u32,
+    scale: f64,
+}
+
+impl Check {
+    fn px(&self, n: f64) -> i32 {
+        (n * self.scale).round() as i32
+    }
+
+    /// Starts the program the way Windows does after signing in, and sees whether it keeps
+    /// its hands off the keyboard.
+    fn start(&mut self, what: &str) -> Fallible<()> {
+        self.r.calm();
+        win::to_front(desktop_window());
+        let t0 = Instant::now();
+        let child = Command::new(&self.exe).arg("--autostart").spawn()?;
+        self.pid = child.id();
+        self.child = Some(child);
+        let (mut notes, mut took, mut last) = (None, Vec::new(), 0);
+        while t0.elapsed() < ms(7000) {
+            if notes.is_none() && win::notes(self.pid).len() >= 2 {
+                notes = Some(t0.elapsed());
+            }
+            let f = win::front();
+            if f != last && win::pid_of(f) == self.pid {
+                took.push(format!(
+                    "{} at {} ms",
+                    win::title_of(f),
+                    t0.elapsed().as_millis()
+                ));
+            }
+            last = f;
+            nap(4);
+        }
+        self.r.say(format!(
+            "{what}: desktop notes on screen after {}",
+            show(notes)
+        ));
+        self.r.check(
+            &format!("{what}: no note takes the keyboard by itself"),
+            took.is_empty() && notes.is_some(),
+            &took.join(", "),
+        );
+        Ok(())
+    }
+
+    fn quit(&mut self) {
+        let _ = Command::new(&self.exe).arg("--quit").status();
+        if let Some(mut c) = self.child.take() {
+            let gone = win::wait(ms(10_000), || {
+                nap(20);
+                c.try_wait().ok().flatten()
+            });
+            match gone {
+                Some((_, t)) => self
+                    .r
+                    .say(format!("left {} after being asked to", show(Some(t)))),
+                None => {
+                    self.r
+                        .check("leaves when asked to", false, "had to be stopped");
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+            }
+        }
+    }
+
+    fn picture_of(&mut self, w: &Win, name: &str) {
+        let a = win::area_of(w.h).grown(self.px(8.0));
+        self.r.picture(a, name);
+    }
+
+    /// Opens a folder window; gives the times until the window and its pane were on screen.
+    fn open(&mut self, name: &str) -> Fallible<(Option<Duration>, Option<Duration>)> {
+        let is_folder = |w: &Win| w.class == "CabinetWClass";
+        let before: HashSet<isize> = win::visible(None)
+            .iter()
+            .filter(|w| is_folder(w))
+            .map(|w| w.h)
+            .collect();
+        let t0 = Instant::now();
+        Command::new("explorer.exe")
+            .arg(folder(&self.root, name))
+            .spawn()?;
+        let (mut window, mut pane) = (None, None);
+        while t0.elapsed() < ms(12_000) {
+            if window.is_none()
+                && win::visible(None)
+                    .iter()
+                    .any(|w| is_folder(w) && !before.contains(&w.h))
+            {
+                window = Some(t0.elapsed());
+            }
+            if pane.is_none() && win::pane(self.pid).is_some() {
+                pane = Some(t0.elapsed());
+            }
+            if window.is_some() && pane.is_some() {
+                break;
+            }
+            nap(1);
+        }
+        Ok((window, pane))
+    }
+
+    /// Opens a folder without notes and brings its window to the front.
+    fn open_plain(&mut self, name: &str) -> Fallible<Option<shell::Folder>> {
+        let f = folder(&self.root, name);
+        Command::new("explorer.exe").arg(&f).spawn()?;
+        let shown = win::wait(ms(10_000), || {
+            nap(60);
+            self.shell.showing(&f).filter(|w| win::on_screen(w.h))
+        });
+        nap(900);
+        if let Some((w, _)) = &shown {
+            win::to_front(w.h);
+        }
+        Ok(shown.map(|(w, _)| w))
+    }
+
+    fn close(&mut self) -> Option<Duration> {
+        self.shell.close_tests();
+        let gone = win::wait(ms(5000), || win::pane(self.pid).is_none().then_some(()));
+        nap(500);
+        gone.map(|(_, t)| t)
+    }
+
+    /// Folder after folder is opened: how long after the window does its note appear?
+    fn open_many(&mut self, what: &str, times: usize, picture: bool) -> Fallible<()> {
+        let names = ["One", "Two", "Three", "Four"];
+        let (mut late, mut all, mut hidden) = (Vec::new(), true, Vec::new());
+        for i in 0..times {
+            self.r.calm();
+            let (w, p) = self.open(names[i % names.len()])?;
+            self.r.say(format!(
+                "   {what}, folder {}: window after {}, note after {}",
+                names[i % names.len()],
+                show(w),
+                show(p)
+            ));
+            match (w, p) {
+                (Some(w), Some(p)) => late.push(p.saturating_sub(w).as_millis()),
+                (None, Some(_)) => {}
+                _ => all = false,
+            }
+            nap(500);
+            if picture
+                && i == 0
+                && let Some(p) = win::pane(self.pid)
+            {
+                self.picture_of(&p, "pane");
+                if let Some(f) = self.shell.showing(&folder(&self.root, names[0])) {
+                    let a = win::area_of(f.h).with(p.area);
+                    self.r.picture(a, "folder-and-pane");
+                }
+            }
+            match self.close() {
+                Some(t) => hidden.push(t.as_millis()),
+                None => all = false,
+            }
+        }
+        self.r.check(
+            &format!("{what}: every folder showed its notes, and hid them when it closed"),
+            all,
+            "",
+        );
+        self.r.say(format!(
+            "RESULT {what}, note after its window: {}",
+            spread(late)
+        ));
+        self.r.say(format!(
+            "RESULT {what}, note gone after closing: {}",
+            spread(hidden)
+        ));
+        Ok(())
+    }
+
+    /// Going from folder to folder inside one window.
+    fn wander(&mut self, what: &str, rounds: usize) -> Fallible<()> {
+        self.r.calm();
+        let Some(f) = self.open_plain("Five")? else {
+            self.r
+                .check(&format!("{what}: a folder window opens"), false, "");
+            return Ok(());
+        };
+        let (mut on, mut off, mut all) = (Vec::new(), Vec::new(), true);
+        for i in 0..rounds {
+            self.r.calm();
+            let to = folder(&self.root, ["One", "Two", "Three"][i % 3]);
+            self.shell.go(&f, &to)?;
+            match win::wait(ms(8000), || win::pane(self.pid)) {
+                Some((_, t)) => on.push(t.as_millis()),
+                None => all = false,
+            }
+            nap(700);
+            self.shell.go(&f, &folder(&self.root, "Six"))?;
+            match win::wait(ms(8000), || win::pane(self.pid).is_none().then_some(())) {
+                Some((_, t)) => off.push(t.as_millis()),
+                None => all = false,
+            }
+            nap(500);
+        }
+        self.close();
+        self.r.check(
+            &format!("{what}: notes come and go with the folder"),
+            all,
+            "",
+        );
+        self.r
+            .say(format!("RESULT {what}, note on screen: {}", spread(on)));
+        self.r
+            .say(format!("RESULT {what}, note gone again: {}", spread(off)));
+        Ok(())
+    }
+
+    /// "New Desk & Folder Note" in a folder: the cursor must be in the note by itself.
+    fn new_in_folder(&mut self, what: &str, name: &str, text: &str, every: u64) -> Fallible<()> {
+        self.r.calm();
+        let f = folder(&self.root, name);
+        let Some(w) = self.open_plain(name)? else {
+            self.r
+                .check(&format!("{what}: a folder window opens"), false, "");
+            return Ok(());
+        };
+        if win::front() != w.h {
+            self.r.say("   the folder window did not come to the front");
+        }
+        let t0 = Instant::now();
+        self.shell
+            .start(&self.exe, &format!("--new-note \"{}\"", f.display()))?;
+        let on = win::wait(ms(8000), || win::pane(self.pid));
+        let ready = win::wait(ms(6000), || win::front_is(self.pid).then_some(()));
+        let at = ready.map(|_| t0.elapsed());
+        self.r.say(format!(
+            "RESULT {what}: note on screen after {}, ready to type after {}",
+            show(on.as_ref().map(|(_, t)| *t)),
+            show(at)
+        ));
+        self.type_and_check(what, Some(&f), text, every);
+        if let Some(p) = win::pane(self.pid) {
+            self.picture_of(&p, &format!("new-in-{name}"));
+        }
+        Ok(())
+    }
+
+    /// Types while the note has the keyboard, watches how quickly its window answers, and
+    /// compares what was saved.
+    fn type_and_check(&mut self, what: &str, f: Option<&Path>, text: &str, every: u64) {
+        let front = win::front();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (typed, answers) = std::thread::scope(|s| {
+            let asker = s.spawn(|| {
+                let mut v = Vec::new();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    v.push(win::answer_time(front).map_or(5000, |t| t.as_millis()));
+                    nap(40);
+                }
+                v
+            });
+            let typed = win::type_text(self.pid, text, ms(every));
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            (typed, asker.join().unwrap_or_default())
+        });
+        let whole = typed == text.len();
+        let done = wait_saved(&self.data, f, text);
+        let more = if done.is_some() {
+            format!("saved {} after the last key", show(done))
+        } else {
+            format!(
+                "typed {typed} of {}, saved {:?}",
+                text.len(),
+                saved(&self.data, f)
+            )
+        };
+        self.r.check(
+            &format!("{what}: what is typed at once arrives completely"),
+            whole && done.is_some(),
+            &more,
+        );
+        self.r.say(format!(
+            "RESULT {what}, answers while typing: {}",
+            spread(answers)
+        ));
+    }
+
+    /// The right-click menu of a note in the pane: every entry must light up under the mouse,
+    /// and "New note below" must work.
+    fn pane_menu(&mut self, what: &str, name: &str) {
+        self.r.calm();
+        let Some(p) = win::pane(self.pid) else {
+            self.r.check(&format!("{what}: a pane is there"), false, "");
+            return;
+        };
+        let (x, y) = (
+            p.area.x + p.area.w / 2,
+            p.area.y + self.px(26.0).min(p.area.h / 2),
+        );
+        win::move_to(x, y);
+        nap(60);
+        if win::at(x, y).0 != self.pid {
+            self.r
+                .check(&format!("{what}: the mouse reaches the note"), false, "");
+            return;
+        }
+        win::right_click();
+        let Some((menu, t)) = win::wait(ms(8000), || Popup::of(self.pid)) else {
+            self.r.check(&format!("{what}: the menu opens"), false, "");
+            return;
+        };
+        self.r
+            .say(format!("RESULT {what}: menu open after {}", show(Some(t))));
+        nap(200);
+        let items = menu.items();
+        let (mut lit, mut slow) = (0, Vec::new());
+        for (i, _, a) in &items {
+            win::move_to(a.x + a.w / 2, a.y + a.h / 2);
+            if let Some((_, t)) = win::wait(ms(1500), || menu.lit(*i).then_some(())) {
+                lit += 1;
+                slow.push(t.as_millis());
+            }
+        }
+        self.r
+            .picture(win::area_of(menu.window).grown(4), &format!("menu-{name}"));
+        self.r.check(
+            &format!("{what}: menu entries light up under the mouse"),
+            lit == items.len() && lit > 0,
+            &format!("{lit} of {}, {}", items.len(), spread(slow)),
+        );
+        let f = folder(&self.root, name);
+        let before = saved(&self.data, Some(&f)).len();
+        match items
+            .iter()
+            .find(|(_, t, _)| t.starts_with("New note below"))
+        {
+            Some((_, _, a)) => {
+                win::move_to(a.x + a.w / 2, a.y + a.h / 2);
+                nap(80);
+                win::left_click();
+                let more = win::wait(ms(5000), || {
+                    nap(20);
+                    (saved(&self.data, Some(&f)).len() > before).then_some(())
+                });
+                self.r.say(format!(
+                    "   {what}: new strip saved after {}",
+                    show(more.map(|m| m.1))
+                ));
+                nap(150);
+                let text = format!("below in {name} {LETTERS}");
+                self.type_and_check(&format!("{what}, New note below"), Some(&f), &text, 20);
+            }
+            None => {
+                self.r
+                    .check(&format!("{what}: menu has New note below"), false, "");
+                win::key(VK_ESCAPE);
+            }
+        }
+    }
+
+    /// A new note on the desktop, a note clicked, left and dragged.
+    fn on_desktop(&mut self) -> Fallible<()> {
+        self.r.calm();
+        win::to_front(desktop_window());
+        nap(200);
+        let before: HashSet<isize> = win::notes(self.pid).iter().map(|w| w.h).collect();
+        let t0 = Instant::now();
+        self.shell.start(&self.exe, "--new-note --desktop")?;
+        let new = win::wait(ms(8000), || {
+            win::notes(self.pid)
+                .into_iter()
+                .find(|w| !before.contains(&w.h))
+        });
+        let ready = win::wait(ms(6000), || win::front_is(self.pid).then_some(()));
+        self.r.say(format!(
+            "RESULT new desktop note: on screen after {}, ready to type after {}",
+            show(new.as_ref().map(|(_, t)| *t)),
+            show(ready.map(|_| t0.elapsed()))
+        ));
+        let text = format!("desktop {LETTERS}");
+        self.type_and_check("new desktop note", None, &text, 15);
+        if let Some((w, _)) = &new {
+            self.picture_of(w, "new-desktop-note");
+        }
+        win::to_front(desktop_window());
+        nap(700);
+        if let Some((w, _)) = &new {
+            self.picture_of(w, "desktop-note-left");
+        }
+
+        let olds: Vec<Win> = win::notes(self.pid)
+            .into_iter()
+            .filter(|w| before.contains(&w.h))
+            .collect();
+        for (n, w) in olds.iter().enumerate() {
+            self.picture_of(w, &format!("desktop-note-{n}-at-rest"));
+        }
+        // One that nothing covers.
+        let free = olds.iter().find(|w| {
+            let (x, y) = (w.area.x + w.area.w / 2, w.area.y + w.area.h / 2);
+            win::at(x, y).1 == w.h && win::at(x, w.area.y + self.px(14.0)).1 == w.h
+        });
+        let Some(w) = free.cloned() else {
+            self.r
+                .say("   both older desktop notes are covered: not clicked");
+            return Ok(());
+        };
+        self.r.calm();
+        win::move_to(w.area.x + w.area.w / 2, w.area.y + w.area.h / 2);
+        nap(60);
+        win::left_click();
+        let took = win::wait(ms(3000), || (win::front() == w.h).then_some(()));
+        self.r.check(
+            "a click into a desktop note gives it the keyboard",
+            took.is_some(),
+            "",
+        );
+        nap(400);
+        self.picture_of(&w, "desktop-note-clicked");
+        self.type_and_check("clicked desktop note", None, "typed after a click", 20);
+        win::to_front(desktop_window());
+        nap(700);
+        self.picture_of(&w, "desktop-note-after-use");
+
+        // Dragged by its bar.
+        let (x, y) = (w.area.x + w.area.w / 2, w.area.y + self.px(14.0));
+        win::move_to(x, y);
+        nap(60);
+        win::left(true);
+        for i in 1..=12 {
+            nap(16);
+            win::move_to(x + i * self.px(5.0), y + i * self.px(3.0));
+        }
+        nap(60);
+        win::left(false);
+        nap(500);
+        let now = win::area_of(w.h);
+        self.r.check(
+            "a desktop note moves when its bar is dragged",
+            (now.x - w.area.x - self.px(60.0)).abs() <= self.px(6.0)
+                && (now.y - w.area.y - self.px(36.0)).abs() <= self.px(6.0),
+            &format!("moved by {}, {}", now.x - w.area.x, now.y - w.area.y),
+        );
+        self.picture_of(&w, "desktop-note-dragged");
+        win::to_front(desktop_window());
+        nap(400);
+        Ok(())
+    }
+
+    fn at_rest(&mut self) -> Fallible<()> {
+        self.open("One")?;
+        nap(2500);
+        let (a, t0) = (cpu_ms(self.pid), Instant::now());
+        nap(5000);
+        let used = (cpu_ms(self.pid) - a) / t0.elapsed().as_secs_f64();
+        self.r.say(format!(
+            "RESULT at rest with a folder open: {used:.1} ms processor time a second"
+        ));
+        self.close();
+        Ok(())
+    }
+
+    fn all(&mut self, short: bool) -> Fallible<()> {
+        self.start("start 1")?;
+        for (n, w) in win::notes(self.pid).iter().enumerate() {
+            self.picture_of(w, &format!("start-note-{n}"));
+        }
+        self.r
+            .say(format!("windows of the program: {}", win::count(self.pid)));
+        self.open_many("open", if short { 4 } else { 8 }, true)?;
+        self.wander("go to a folder", if short { 3 } else { 5 })?;
+        let first = format!("first note {LETTERS}");
+        self.new_in_folder("new note in a folder without notes", "Five", &first, 15)?;
+        self.pane_menu("right-click in the pane", "Five");
+        self.close();
+        let more = format!("one more {LETTERS}");
+        self.new_in_folder("new note in a folder with notes", "One", &more, 15)?;
+        self.close();
+        self.on_desktop()?;
+        self.at_rest()?;
+
+        // The same while the computer is as busy as during a build.
+        let load = load::Load::start(&self.root);
+        nap(1500);
+        self.open_many("busy, open", 4, false)?;
+        self.wander("busy, go to a folder", 3)?;
+        let long = format!("written while the computer is busy {LETTERS} {LETTERS} {LETTERS}");
+        self.new_in_folder("busy, new note", "Six", &long, 30)?;
+        self.pane_menu("busy, right-click", "Six");
+        self.close();
+        drop(load);
+        nap(1500);
+
+        if !short {
+            for n in 2..=3 {
+                self.quit();
+                self.start(&format!("start {n}"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn wait_for_quiet(r: &mut Report) -> Fallible<()> {
+    let t0 = Instant::now();
+    while win::idle() < 12.0 || win::locked() {
+        if t0.elapsed() > Duration::from_secs(600) {
+            let why = if win::locked() { "locked" } else { "in use" };
+            return Err(format!("the PC was {why} for 10 minutes: nothing was checked").into());
+        }
+        nap(500);
+    }
+    r.say(format!(
+        "the PC was free after {} s",
+        t0.elapsed().as_secs()
+    ));
+    Ok(())
+}
+
+fn run(a: &[String]) -> Fallible<bool> {
+    let [name, exe, id, root, out] = a.get(..5).ok_or("too few arguments")? else {
+        return Err("too few arguments".into());
+    };
+    let short = a.get(5).is_some_and(|s| s == "short");
+    let (exe, root) = (PathBuf::from(exe), long_name(root)?);
+    if !id.ends_with(".check-new") && !id.ends_with(".check-old") {
+        return Err("only a test identifier may be used".into());
+    }
+    let data = PathBuf::from(std::env::var("APPDATA")?).join(id);
+    prepare(&root, &data)?;
+    let mut r = Report::new(name, Path::new(out))?;
+    // SAFETY: plain call.
+    let dpi = unsafe { GetDpiForSystem() };
+    r.say(format!(
+        "{} on {} processors, scaling {} %",
+        exe.display(),
+        std::thread::available_parallelism()?,
+        dpi * 100 / 96
+    ));
+    wait_for_quiet(&mut r)?;
+    let shell = shell::Shell::new()?;
+    let _notice = notice::Notice::show(
+        "Desk & Folder Notes is being tested on this PC. Please leave the mouse and the keyboard alone for about 4 minutes. This message goes away when it is finished.",
+    );
+    nap(4000);
+    let before = win::front();
+    win::mark_own();
+    shell.clear_desktop(true)?;
+    nap(900);
+    let mut c = Check {
+        r,
+        exe,
+        root,
+        data,
+        shell,
+        child: None,
+        pid: 0,
+        scale: f64::from(dpi) / 96.0,
+    };
+    let done = c.all(short);
+    c.shell.close_tests();
+    c.quit();
+    let _ = c.shell.clear_desktop(false);
+    nap(500);
+    win::to_front(before);
+    if let Err(e) = &done {
+        c.r.check("all checks could be made", false, &e.to_string());
+    }
+    let failed = c.r.failed.clone();
+    c.r.say(if failed.is_empty() {
+        "ALL PASSED".to_string()
+    } else {
+        format!("FAILED {}: {}", failed.len(), failed.join(" | "))
+    });
+    Ok(failed.is_empty())
+}
+
+/// The entry in Explorer's right-click menu, as the installed Store package puts it there.
+fn menu(a: &[String]) -> Fallible<bool> {
+    let [stage, data, root, out] = a.get(..4).ok_or("too few arguments")? else {
+        return Err("too few arguments".into());
+    };
+    let (root, data) = (long_name(root)?, PathBuf::from(data));
+    let stage = &long_name(stage)?.to_string_lossy().into_owned();
+    for name in ["Seven", "Eight"] {
+        fs::create_dir_all(folder(&root, name))?;
+        fs::write(folder(&root, name).join("file.txt"), "test")?;
+    }
+    let mut r = Report::new("menu", Path::new(out))?;
+    for (what, place) in [
+        ("folder", Some(folder(&root, "Seven"))),
+        ("drive", Some(PathBuf::from("C:\\"))),
+        ("desktop", None),
+    ] {
+        match shell::background_menu(place.as_deref()) {
+            Ok(list) => {
+                let there = list.iter().any(|t| t.replace("&&", "&").contains(ENTRY));
+                r.check(
+                    &format!("the shell's menu of a {what} has the entry"),
+                    there,
+                    &list.join(" | "),
+                );
+            }
+            Err(e) => r.check(
+                &format!("the shell's menu of a {what}"),
+                false,
+                &e.to_string(),
+            ),
+        }
+    }
+    wait_for_quiet(&mut r)?;
+    let shell = shell::Shell::new()?;
+    let _notice = notice::Notice::show(
+        "Desk & Folder Notes is being tested on this PC. Please leave the mouse and the keyboard alone for one minute. This message goes away when it is finished.",
+    );
+    nap(4000);
+    let before = win::front();
+    win::mark_own();
+    shell.clear_desktop(true)?;
+    nap(900);
+    let done = menu_clicks(&mut r, &shell, stage, &data, &root);
+    shell.close_tests();
+    let _ = shell.clear_desktop(false);
+    nap(500);
+    win::to_front(before);
+    if let Err(e) = done {
+        r.check("all checks could be made", false, &e.to_string());
+    }
+    let failed = r.failed.clone();
+    r.say(if failed.is_empty() {
+        "ALL PASSED".to_string()
+    } else {
+        format!("FAILED {}: {}", failed.len(), failed.join(" | "))
+    });
+    Ok(failed.is_empty())
+}
+
+fn menu_clicks(
+    r: &mut Report,
+    shell: &shell::Shell,
+    stage: &str,
+    data: &Path,
+    root: &Path,
+) -> Fallible<()> {
+    // In a folder window.
+    let f = folder(root, "Seven");
+    Command::new("explorer.exe").arg(&f).spawn()?;
+    let Some((w, _)) = win::wait(ms(10_000), || {
+        nap(60);
+        shell.showing(&f).filter(|w| win::on_screen(w.h))
+    }) else {
+        return Err("the folder window did not open".into());
+    };
+    nap(1200);
+    win::to_front(w.h);
+    let v = shell.view_area(&w).ok_or("the file list was not found")?;
+    choose(
+        r,
+        "folder",
+        (v.x + v.w / 2, v.y + v.h * 3 / 4),
+        stage,
+        data,
+        Some(&f),
+    )?;
+    shell.close_tests();
+    nap(800);
+    // On the desktop.
+    win::to_front(desktop_window());
+    let d = win::area_of(desktop_window());
+    let spots = [
+        (0.62, 0.55),
+        (0.75, 0.7),
+        (0.5, 0.75),
+        (0.4, 0.4),
+        (0.85, 0.35),
+    ];
+    let Some(p) = spots
+        .iter()
+        .map(|(x, y)| {
+            (
+                d.x + (f64::from(d.w) * x) as i32,
+                d.y + (f64::from(d.h) * y) as i32,
+            )
+        })
+        .find(|p| {
+            shell::empty_place(*p)
+                && win::pid_of(win::at(p.0, p.1).1) == win::pid_of(desktop_window())
+        })
+    else {
+        return Err("no empty place was found on the desktop".into());
+    };
+    choose(r, "desktop", p, stage, data, None)
+}
+
+/// Right-clicks, takes a picture of the menu, chooses the entry and types into the note.
+fn choose(
+    r: &mut Report,
+    what: &str,
+    at: (i32, i32),
+    stage: &str,
+    data: &Path,
+    f: Option<&Path>,
+) -> Fallible<()> {
+    r.calm();
+    let before: HashSet<isize> = win::visible(None).iter().map(|w| w.h).collect();
+    win::move_to(at.0, at.1);
+    nap(100);
+    let t0 = Instant::now();
+    win::right_click();
+    let found = win::wait(ms(6000), || {
+        nap(30);
+        let new: Vec<isize> = win::visible(None)
+            .iter()
+            .filter(|w| !before.contains(&w.h))
+            .map(|w| w.h)
+            .collect();
+        shell::find_named(&new, ENTRY)
+    });
+    nap(500);
+    for (i, w) in win::visible(None)
+        .iter()
+        .filter(|w| !before.contains(&w.h))
+        .enumerate()
+    {
+        r.say(format!(
+            "   new window {} {:?} {:?}",
+            w.class, w.title, w.area
+        ));
+        r.picture(w.area, &format!("{what}-{i}"));
+    }
+    r.check(
+        &format!("the right-click menu of a {what} shows the entry"),
+        found.is_some(),
+        &format!("after {}", show(found.as_ref().map(|_| t0.elapsed()))),
+    );
+    let Some((a, _)) = found else {
+        win::key(VK_ESCAPE);
+        nap(300);
+        return Ok(());
+    };
+    win::move_to(a.x + a.w / 2, a.y + a.h / 2);
+    nap(150);
+    let t0 = Instant::now();
+    win::left_click();
+    let title = if f.is_some() { win::PANE } else { win::NOTE };
+    let ready = win::wait(ms(20_000), || {
+        let h = win::front();
+        (win::title_of(h) == title
+            && image_of(win::pid_of(h))
+                .to_lowercase()
+                .starts_with(&stage.to_lowercase()))
+        .then(|| win::pid_of(h))
+    });
+    r.say(format!(
+        "RESULT {what}: ready to type {} after the click",
+        show(ready.as_ref().map(|_| t0.elapsed()))
+    ));
+    let text = format!("{what} {LETTERS}");
+    let typed = ready.map_or(0, |(pid, _)| win::type_text(pid, &text, ms(15)));
+    let done = wait_saved(data, f, &text);
+    r.check(
+        &format!("{what}: chosen from the menu, typed at once, saved completely"),
+        typed == text.len() && done.is_some(),
+        &format!(
+            "typed {typed} of {}, saved {:?}",
+            text.len(),
+            saved(data, f)
+        ),
+    );
+    if let Some((pid, _)) = ready
+        && let Some(w) = win::visible(Some(pid))
+            .into_iter()
+            .find(|w| w.title == title)
+    {
+        r.picture(w.area.grown(8), &format!("{what}-note"));
+    }
+    Ok(())
+}
+
+fn main() {
+    // SAFETY: plain calls at the start of the program.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done = match args.first().map(String::as_str) {
+        Some("run") => run(&args[1..]),
+        Some("menu") => menu(&args[1..]),
+        _ => Err("use: run or menu".into()),
+    };
+    match done {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(1),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    }
+}
