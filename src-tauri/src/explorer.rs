@@ -13,7 +13,7 @@
 //!
 //! A new pane is built on yet another thread, because that can take seconds on a busy computer.
 
-use crate::foreground::{self, CABINET, bring_forward, class_name};
+use crate::foreground::{self, CABINET, class_name};
 use crate::geometry::Rect;
 use crate::looks::Looks;
 use crate::notes::{Note, NoteKind};
@@ -1385,7 +1385,7 @@ fn apply_focus(hub: &Hub) {
             .filter(|(_, e)| e.visible && e.key == wish.key)
             .min_by_key(|(h, e)| (**h != front && e.hwnd != front, !has_caret(e)))
             .filter(|(_, e)| e.shown && has_caret(e))
-            .map(|(_, e)| (e.label.clone(), e.hwnd))
+            .map(|(_, e)| e.label.clone())
     });
     if pane.is_none() && !late {
         return;
@@ -1398,23 +1398,21 @@ fn apply_focus(hub: &Hub) {
         }
         same
     });
-    let Some((label, hwnd)) = pane.filter(|_| mine && !late) else {
+    let Some(label) = pane.filter(|_| mine && !late) else {
         return;
     };
-    give_keyboard(&hub.app, &label, hwnd);
+    give_keyboard(&hub.app, &label);
     let _ = hub.app.emit_to(&label, "pane-focus", wish.id);
 }
 
 /// Brings a window of this program to the front and puts the keyboard into its page.
 /// Can be called from any thread; the work is done on the window thread.
-pub fn give_keyboard(app: &AppHandle, label: &str, hwnd: isize) {
+pub fn give_keyboard(app: &AppHandle, label: &str) {
     let Some(window) = app.get_webview_window(label) else {
         return;
     };
     let _ = app.run_on_main_thread(move || {
-        bring_forward(HWND(hwnd as *mut core::ffi::c_void));
-        let page: &tauri::Webview = window.as_ref();
-        let _ = page.set_focus();
+        let _ = foreground::write_in(&window, false);
     });
 }
 

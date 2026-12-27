@@ -96,8 +96,9 @@ export const paneDrawn = (path: string, height: number, caret: string | null): P
   invoke("pane_drawn", { path, height, caret });
 /** Shows this note's window: in front and ready to type in, or quietly on the desktop. */
 export const revealNote = (focus: boolean): Promise<void> => invoke("reveal_note", { focus });
-/** Brings this window to the front with the keyboard, unless another program is in use. */
-export const takeFocus = (): Promise<void> => invoke("take_focus");
+/** Brings this window to the front with the keyboard, unless another program is in use. When
+    Windows says that this page has the keyboard, nothing is done, unless it is asked `anew`. */
+export const takeFocus = (anew: boolean): Promise<void> => invoke("take_focus", { anew });
 /** Sends this desktop note behind other windows. */
 export const noteToBack = (): Promise<void> => invoke("note_to_back");
 export const closeNote = (id: string): Promise<void> => invoke("close_note", { id });

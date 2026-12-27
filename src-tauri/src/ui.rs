@@ -301,7 +301,7 @@ pub fn open_note(app: &AppHandle, id: &str) -> AppResult<()> {
     if let Some(w) = app.get_webview_window(&label) {
         w.unminimize()?;
         w.show()?;
-        explorer::give_keyboard(app, &label, w.hwnd()?.0 as isize);
+        explorer::give_keyboard(app, &label);
         app.emit_to(&label, "note-focus", ())?;
         return Ok(());
     }

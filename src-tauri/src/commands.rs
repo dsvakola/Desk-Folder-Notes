@@ -12,7 +12,7 @@ use crate::settings::{self, Settings};
 use crate::state::AppState;
 use crate::{tray, ui};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Webview, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -97,13 +97,6 @@ pub fn add_strip(
     ui::add_strip(&app, &path, after.as_deref(), colour)
 }
 
-/// Puts the keyboard into the page of a window that is in front.
-fn focus_page(window: &WebviewWindow) -> AppResult<()> {
-    let page: &Webview = window.as_ref();
-    page.set_focus()?;
-    Ok(())
-}
-
 /// Shows the calling note's window for the first time, its page being drawn. With `focus` it
 /// comes to the front, ready to type in. Without, it takes its place on the desktop, and the
 /// keyboard and the front stay with whatever the user is doing.
@@ -111,20 +104,19 @@ fn focus_page(window: &WebviewWindow) -> AppResult<()> {
 pub fn reveal_note(window: WebviewWindow, focus: bool) -> AppResult<()> {
     if focus {
         window.show()?;
-        foreground::bring_forward(window.hwnd()?);
-        focus_page(&window)
+        foreground::write_in(&window, false)?;
     } else {
         foreground::place_above_desktop(window.hwnd()?, true);
-        Ok(())
     }
+    Ok(())
 }
 
 /// Gives the calling window the keyboard, unless the user has gone on to another program.
+/// `anew` also when Windows says that its page has it (see `foreground::write_in`).
 #[tauri::command]
-pub fn take_focus(window: WebviewWindow) -> AppResult<()> {
+pub fn take_focus(window: WebviewWindow, anew: bool) -> AppResult<()> {
     if foreground::may_take_keyboard() {
-        foreground::bring_forward(window.hwnd()?);
-        focus_page(&window)?;
+        foreground::write_in(&window, anew)?;
     }
     Ok(())
 }

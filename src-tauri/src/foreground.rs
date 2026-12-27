@@ -1,6 +1,7 @@
 //! Which window is in front, and which one has the keyboard.
 #![cfg(windows)]
 
+use tauri::{Webview, WebviewWindow};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
@@ -10,9 +11,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetLastInputInfo, INPUT, INPUT_0, INPUT_MOUSE, LASTINPUTINFO, MOUSEINPUT, SendInput, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GA_ROOT, GW_HWNDPREV, GetAncestor, GetClassNameW, GetForegroundWindow,
-    GetShellWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+    FindWindowW, GA_ROOT, GUITHREADINFO, GW_HWNDPREV, GetAncestor, GetClassNameW,
+    GetForegroundWindow, GetGUIThreadInfo, GetShellWindow, GetWindow, GetWindowThreadProcessId,
+    IsChild, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetForegroundWindow, SetWindowPos,
 };
 use windows::core::{PCWSTR, w};
 
@@ -59,12 +61,59 @@ pub fn in_use() -> bool {
     }
 }
 
-/// Brings a window of this program to the front with the keyboard.
+/// The window that has the keyboard, as the thread of `target` sees it (none: another program).
+fn keyboard_at(target: HWND) -> HWND {
+    let mut gi = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `gi` has its size set; a stale handle only gives an error.
+    unsafe {
+        let _ = GetGUIThreadInfo(GetWindowThreadProcessId(target, None), &mut gi);
+    }
+    gi.hwndFocus
+}
+
+/// True when the page of `target` can be typed in: the window is in front, and the keyboard is
+/// in the window that the browser has inside it (which belongs to a program of its own).
+fn page_has_keyboard(target: HWND) -> bool {
+    let at = keyboard_at(target);
+    // SAFETY: only reads window information.
+    unsafe {
+        GetForegroundWindow() == target
+            && IsChild(target, at).as_bool()
+            && process_of(at) != GetCurrentProcessId()
+    }
+}
+
+/// Brings a window of this program to the front and puts the keyboard into its page.
 /// Must run on the thread that owns the window.
+///
+/// When the keyboard is in the page already, it stays there: taken out and put back, it is
+/// nowhere for a moment, and what is typed in that moment is lost. The page hears of it a little
+/// later than Windows does, so it can ask although all is well. `anew` is for a page that still
+/// has not heard after a long time.
+pub fn write_in(window: &WebviewWindow, anew: bool) -> tauri::Result<()> {
+    let target = window.hwnd()?;
+    bring_forward(target);
+    if anew || !page_has_keyboard(target) {
+        // SAFETY: plain call on a live window handle.
+        unsafe {
+            if anew || !IsChild(target, keyboard_at(target)).as_bool() {
+                let _ = SetFocus(Some(target));
+            }
+        }
+        let page: &Webview = window.as_ref();
+        page.set_focus()?;
+    }
+    Ok(())
+}
+
+/// Shows a window of this program and brings it to the front.
 ///
 /// The input of this program and of the program in front are never tied together for this
 /// (`AttachThreadInput`): if the other one is busy, both would stop responding.
-pub fn bring_forward(target: HWND) {
+fn bring_forward(target: HWND) {
     // SAFETY: plain Win32 calls on window handles; every failure is harmless.
     unsafe {
         if !IsWindowVisible(target).as_bool() {
@@ -93,7 +142,6 @@ pub fn bring_forward(target: HWND) {
             SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
             let _ = SetForegroundWindow(target);
         }
-        let _ = SetFocus(Some(target));
     }
 }
 
