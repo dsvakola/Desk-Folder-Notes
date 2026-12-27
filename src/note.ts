@@ -1,25 +1,26 @@
 // Note window: frameless note with a dark top bar (+, ellipsis, X), colour menu,
 // formatted text, and automatic saving of text, colour, size and position.
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import * as api from "./api";
 import { COLOURS, colourAt } from "./colours";
-import { plainText, sanitize } from "./richtext";
-import { revealWhenReady, suppressBrowserMenu } from "./window";
+import { caretToEnd, EditorMenu, makeEditor } from "./editing";
+import { contentOf, plainText, sanitize } from "./richtext";
+import { startWriting, suppressBrowserMenu } from "./window";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const id = new URLSearchParams(location.search).get("id") ?? "";
+const params = new URLSearchParams(location.search);
+const id = params.get("id") ?? "";
+/** Opened because the program started, not because the user asked for this note. */
+const quiet = params.has("quiet");
 const menu = $("menu");
 const btnMore = $("btn-more");
 const editor = $("text");
-let kind: api.NoteKind = "desktop";
-let path = "";
-let colour = 0;
+/** The text as last saved, to tell whether it was edited since. */
+let saved = "";
 let timer = 0;
 
 function applyColour(i: number): void {
   const c = colourAt(i);
-  colour = i;
   const s = document.documentElement.style;
   s.setProperty("--note-body", c.body);
   s.setProperty("--note-bar-c", c.bar);
@@ -59,93 +60,90 @@ function showConfirm(on: boolean): void {
   $("menu-row").hidden = on;
 }
 
-// ---- saving ------------------------------------------------------------
-function clearIfEmpty(): void {
-  // A browser leaves a stray <br> after the last character is deleted; clear it so the hint shows.
-  if (plainText(editor) === "") editor.innerHTML = "";
+// ---- text --------------------------------------------------------------------
+function fill(html: string): void {
+  editor.innerHTML = sanitize(html);
+  saved = sanitize(editor.innerHTML);
 }
 
-async function saveNow(): Promise<void> {
+async function save(): Promise<void> {
   window.clearTimeout(timer);
   timer = 0;
-  clearIfEmpty();
+  const { html, text } = contentOf(editor);
+  if (html === saved) return;
+  const before = saved;
+  saved = html;
   try {
-    await api.saveNoteContent(id, sanitize(editor.innerHTML), plainText(editor));
+    await api.saveNoteContent(id, html, text);
   } catch {
-    /* the next change tries again */
+    saved = before; // the next change tries again
   }
 }
 
-function scheduleSave(): void {
+editor.addEventListener("input", () => {
   window.clearTimeout(timer);
-  timer = window.setTimeout(() => void saveNow(), 300);
+  timer = window.setTimeout(() => void save(), 300);
+});
+editor.addEventListener("blur", () => void save());
+makeEditor(editor);
+
+// ---- in use or not --------------------------------------------------------------
+// Like MS Sticky Notes: the bar stays when the note loses the keyboard, but its buttons hide.
+// Windows can also hand the keyboard to a note by itself, when some other window closes or right
+// after signing in. A note only counts as in use once the user does something with it.
+let inUse = false;
+function use(): void {
+  inUse = true;
+  document.body.classList.remove("unfocused");
+}
+/** Puts the caret back where it was, or at the end of the text. */
+function resume(): void {
+  const at = window.getSelection()?.anchorNode;
+  if (at && editor.contains(at)) editor.focus();
+  else caretToEnd(editor);
+}
+function leave(): void {
+  inUse = false;
+  document.body.classList.add("unfocused");
+  toggleMenu(false);
+  void save();
+  editor.blur(); // no caret is left behind to come back by itself
+  // Desktop notes belong to the desktop: once left, they go behind other windows.
+  void api.noteToBack().catch(() => undefined);
 }
 
-// ---- formatting ----------------------------------------------------------
-type Cmd = "bold" | "italic" | "underline" | "strikeThrough" | "insertUnorderedList" | "insertOrderedList";
-function format(cmd: Cmd): void {
-  editor.focus();
-  document.execCommand(cmd);
-  scheduleSave();
-}
+const popup = new EditorMenu(undefined, () => {
+  // The right-click menu had the keyboard; by now it is back, or the user has gone elsewhere.
+  window.setTimeout(() => { if (!document.hasFocus()) leave(); }, 250);
+});
+popup.attach(editor);
 
-editor.addEventListener("input", scheduleSave);
-editor.addEventListener("blur", () => void saveNow());
-// Pasted and dropped content is always taken as plain text.
-editor.addEventListener("paste", (e) => {
-  e.preventDefault();
-  const t = e.clipboardData?.getData("text/plain") ?? "";
-  if (t) document.execCommand("insertText", false, t);
-});
-editor.addEventListener("drop", (e) => {
-  e.preventDefault();
-  const t = e.dataTransfer?.getData("text/plain") ?? "";
-  if (t) document.execCommand("insertText", false, t);
-});
-editor.addEventListener("keydown", (e) => {
-  if (!e.ctrlKey || e.altKey) return;
-  const k = e.key.toLowerCase();
-  if (k === "b" && !e.shiftKey) { e.preventDefault(); format("bold"); }
-  else if (k === "i" && !e.shiftKey) { e.preventDefault(); format("italic"); }
-  else if (k === "u" && !e.shiftKey) { e.preventDefault(); format("underline"); }
-  else if (k === "t" && !e.shiftKey) { e.preventDefault(); format("strikeThrough"); }
-  else if (k === "l" && e.shiftKey) { e.preventDefault(); format("insertUnorderedList"); }
-  else if (k === "7" && e.shiftKey) { e.preventDefault(); format("insertOrderedList"); }
-});
-
-async function editorMenu(e: MouseEvent): Promise<void> {
-  e.preventDefault();
-  const m = await Menu.new({
-    items: [
-      await PredefinedMenuItem.new({ item: "Cut" }),
-      await PredefinedMenuItem.new({ item: "Copy" }),
-      await PredefinedMenuItem.new({ item: "Paste" }),
-      await PredefinedMenuItem.new({ item: "SelectAll" }),
-      await PredefinedMenuItem.new({ item: "Separator" }),
-      await MenuItem.new({ text: "Bold\tCtrl+B", action: () => format("bold") }),
-      await MenuItem.new({ text: "Italic\tCtrl+I", action: () => format("italic") }),
-      await MenuItem.new({ text: "Underline\tCtrl+U", action: () => format("underline") }),
-      await MenuItem.new({ text: "Strikethrough\tCtrl+T", action: () => format("strikeThrough") }),
-      await MenuItem.new({ text: "Bulleted list\tCtrl+Shift+L", action: () => format("insertUnorderedList") }),
-      await MenuItem.new({ text: "Numbered list\tCtrl+Shift+7", action: () => format("insertOrderedList") }),
-    ],
-  });
-  await m.popup();
-}
-editor.addEventListener("contextmenu", (e) => void editorMenu(e));
+window.addEventListener("blur", () => { if (!popup.open) leave(); });
+document.addEventListener("pointerdown", (e) => {
+  if (inUse) return;
+  use();
+  // A click on the bar makes the note ready to type in as well.
+  if ((e.target as HTMLElement | null)?.closest(".note-bar") && e.button === 0) resume();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (inUse || ["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
+  use();
+  if (document.activeElement === document.body) resume();
+}, true);
 
 // ---- resizing (the window has no frame, so the edges are handled here) ----------
+type Edge = Parameters<ReturnType<typeof getCurrentWindow>["startResizeDragging"]>[0];
 document.querySelectorAll<HTMLElement>(".grip").forEach((g) => {
   g.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    void getCurrentWindow().startResizeDragging(g.dataset.dir as Parameters<ReturnType<typeof getCurrentWindow>["startResizeDragging"]>[0]);
+    void getCurrentWindow().startResizeDragging(g.dataset.dir as Edge);
   });
 });
 
 // ---- bar and menu ------------------------------------------------------------
-$("btn-add").addEventListener("click", () => void api.newNote(kind === "folder" ? path : undefined, id));
+$("btn-add").addEventListener("click", () => void api.newNote(undefined, id));
 btnMore.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(menu.hasAttribute("hidden")); });
-$("btn-close").addEventListener("click", () => void saveNow().then(() => api.closeNote(id)));
+$("btn-close").addEventListener("click", () => void save().then(() => api.closeNote(id)));
 $("mi-list").addEventListener("click", () => { toggleMenu(false); void api.showNotesList(); });
 $("mi-delete").addEventListener("click", () => {
   if (plainText(editor) === "") void api.deleteNote(id); // an empty note needs no question
@@ -160,48 +158,30 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !menu.hidden) { toggleMenu(false); btnMore.focus(); }
 });
 
-// Like MS Sticky Notes: the bar stays when the note loses focus, but its buttons hide.
-const setFocused = (f: boolean) => {
-  document.body.classList.toggle("unfocused", !f);
-  if (!f) toggleMenu(false);
-};
-window.addEventListener("focus", () => setFocused(true));
-window.addEventListener("blur", () => {
-  setFocused(false);
-  // Desktop notes belong to the desktop: once left, they go behind other windows.
-  if (kind === "desktop") void api.noteToBack().catch(() => undefined);
-});
-
-// Another window changed this note's colour or removed it.
-void api.onNotesChanged(() => {
-  void api.getNote(id).then((n) => { if (n.colour !== colour) applyColour(n.colour); }).catch(() => {});
-});
+/** Ready to type in: the user has asked for this note. */
+function startUse(): void {
+  use();
+  void startWriting(() => editor);
+}
 
 async function start(): Promise<void> {
   buildSwatches();
   suppressBrowserMenu();
+  document.title = "Desk & Folder Notes";
   try {
     const n = await api.getNote(id);
-    kind = n.kind;
-    path = n.path;
     applyColour(n.colour);
-    editor.innerHTML = sanitize(n.html);
-    document.title = "Desk & Folder Notes";
+    fill(n.html);
   } catch {
     applyColour(0);
   }
-  // A new (empty) note takes the keyboard; a restored one waits on the desktop, behind windows.
-  const fresh = plainText(editor) === "";
-  await revealWhenReady(fresh);
-  if (fresh) await api.takeFocus().catch(() => undefined);
-  else if (kind === "desktop") await api.noteToBack().catch(() => undefined);
-  editor.focus();
-  // Put the caret at the end of the text.
-  const r = document.createRange();
-  r.selectNodeContents(editor);
-  r.collapse(false);
-  const sel = window.getSelection();
-  sel?.removeAllRanges();
-  sel?.addRange(r);
+  await api.onNoteFocus(startUse);
+  await api.onNoteChanged((n) => {
+    applyColour(n.colour);
+    if (timer === 0 && !inUse) fill(n.html);
+  });
+  // The window is still hidden, so the page must not wait for an animation frame here.
+  await api.revealNote(!quiet).catch(() => undefined);
+  if (!quiet) startUse();
 }
 void start();

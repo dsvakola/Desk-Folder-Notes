@@ -25,6 +25,15 @@ export function sanitize(html: string): string {
   return out.innerHTML;
 }
 
+/** What an editor holds, ready to be saved. */
+export function contentOf(editor: HTMLElement): { html: string; text: string } {
+  const text = plainText(editor);
+  // A browser leaves a stray <br> after the last character is deleted; without it the hint
+  // shows again. A list that has just been started has no text either, but stays.
+  if (text === "" && !editor.querySelector("li")) editor.replaceChildren();
+  return { html: sanitize(editor.innerHTML), text };
+}
+
 /** Plain text of an editor, one line per block, for the list and search. */
 export function plainText(root: HTMLElement): string {
   return root.innerText.replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trim();

@@ -11,13 +11,13 @@ Everything to paste into Partner Center for the submission. Package steps are in
 | Publisher display name | Vidyasagar Academy |
 | Product type | MSIX (desktop app, full trust) |
 | Category / subcategory | Productivity |
-| Version | 1.0.5 (package version 1.0.5.0) |
+| Version | 1.1.0 (package version 1.1.0.0) |
 | Price | Free |
 | Store ID | 9PGVN0SVT79Q |
 | Package identity name | VidyasagarAcademy.DeskFolderNotes |
 | Languages | English (en-us) |
 | Platform | Windows 10 version 1809 and later, Windows 11; PC (x64) |
-| Package file | `Release\DeskFolderNotes_1.0.5_x64.msix` (made by `build-msix.bat`) |
+| Package file | `Release\DeskFolderNotes_1.1.0_x64.msix` (made by `build-msix.bat`) |
 
 ## 2. Short description (up to 100 characters)
 
@@ -67,11 +67,13 @@ Desk & Folder Notes is free, from Vidyasagar Academy. A built-in Help guide expl
 
 ## 4. What's new in this version (release notes)
 
-Version 1.0.5
-- The notes pane now shows the whole note, without a scroll bar, and no longer blocks the desktop icons
-  below it.
-- The pane disappears at once when its folder window is minimised or closed, and a new folder window
-  shows its notes without delay.
+Version 1.1.0
+- New Desk & Folder Note is now in the right-click menu of the desktop and of every folder as soon as
+  the app is installed, on Windows 10 and Windows 11.
+- The notes of a folder appear much faster when you open the folder.
+- The cursor is already in a new note: right-click, choose New Desk & Folder Note, and type.
+- Notes keep responding while the computer is busy with other work.
+- After a restart your desktop notes come back quietly, and none of them opens for editing by itself.
 - Smaller improvements and fixes.
 
 ## 5. Search terms (up to 7, each up to 30 characters)
@@ -116,7 +118,8 @@ Store logo (1:1 box art, 600 x 600): `msix/Assets/Square150x150Logo.scale-400.pn
 
 ## 9. Notes for certification
 
-- Windows 11: right-click the desktop, choose **Show more options**, then **New Desk & Folder Note**.
+- Right-click an empty place on the desktop and choose **New Desk & Folder Note** (Windows 11: in the main
+  menu; Windows 10: in the normal menu). A sticky note opens there.
 - Right-click the empty background of any folder window and choose the same entry: a notes pane opens at
   the right edge of that window. Type in it; Ctrl+Enter starts another note in the next colour; right-click
   a note for colour, formatting and delete.
@@ -130,8 +133,5 @@ Store logo (1:1 box art, 600 x 600): `msix/Assets/Square150x150Logo.scale-400.pn
 It needs full trust to place note windows on the desktop, to follow the position of File Explorer windows
 so that the notes pane sits beside them, and to write its own data and backups.
 
-**unvirtualizedResources:** the program adds a "New Desk & Folder Note" command to the Windows desktop and
-folder right-click menu (HKEY_CURRENT_USER\Software\Classes\DesktopBackground and \Directory\Background)
-and a start-up entry. Both are created only for the current user and can be removed from the program's own
-settings. File Explorer must see these registry keys, so registry virtualisation is turned off for this
-package. The program writes nowhere else outside its own data folder and the backup folder the user chooses.
+No other restricted capability is used. The right-click command is declared in the package manifest
+(`windows.fileExplorerContextMenus`), so Windows adds it with the app and removes it with the app.

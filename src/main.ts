@@ -363,6 +363,11 @@ document.addEventListener("keydown", (e) => {
   }
 });
 void refresh().then(() => revealWhenReady());
-void api.onNotesChanged(() => void refresh());
+// While a note is being typed in, the news comes every few moments: one look is enough.
+let newsTimer = 0;
+void api.onNotesChanged(() => {
+  window.clearTimeout(newsTimer);
+  newsTimer = window.setTimeout(() => void refresh(), 200);
+});
 void api.getSettings().then(render);
 void api.onSettingsChanged(render);

@@ -7,11 +7,16 @@ mod commands;
 mod context_menu;
 mod error;
 mod explorer;
+mod foreground;
 mod geometry;
+mod handover;
+mod looks;
 mod migrate;
+mod notebook;
 mod notes;
 mod package;
 mod paths;
+mod requests;
 mod settings;
 mod startup;
 mod state;
@@ -20,6 +25,7 @@ mod ui;
 
 use cli::Action;
 use state::AppState;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -50,8 +56,8 @@ fn run_action(app: &AppHandle, action: Action) {
 /// First run turns on the defaults; every run refreshes the right-click and start-up entries
 /// so they always point at the current program location.
 fn apply_startup_settings(app: &AppHandle) {
-    // A development run must not point the right-click and start-up entries at the dev build.
-    if cfg!(debug_assertions) {
+    // A development or test build must not point the right-click and start-up entries at itself.
+    if cfg!(debug_assertions) || app.config().identifier != package::RELEASE_ID {
         return;
     }
     // Entries and start-up tasks made under the program's earlier name.
@@ -67,10 +73,8 @@ fn apply_startup_settings(app: &AppHandle) {
         }
         let _ = settings::save(&state.data_dir, &state.settings());
     } else {
-        if s.context_menu_enabled
-            && let Ok(exe) = package::launch_exe()
-        {
-            let _ = context_menu::register(&exe);
+        if s.context_menu_enabled {
+            let _ = context_menu::apply(true);
         }
         // Rewrites the start-up entry too, so it follows the program if it was moved or rebuilt.
         if s.autostart_enabled {
@@ -82,39 +86,49 @@ fn apply_startup_settings(app: &AppHandle) {
 /// Saves changed notes in the background, so typing and dragging never wait for the disk.
 /// Also makes the start-up backup, and a backup every few minutes while notes change.
 fn start_note_saver(app: &AppHandle) {
+    const ROUND: Duration = Duration::from_millis(700);
+    const FIRST_BACKUP: Duration = Duration::from_secs(30);
+    const BACKUP_EVERY: Duration = Duration::from_secs(2 * 60);
     let app = app.clone();
     std::thread::spawn(move || {
-        const TICK_MS: u64 = 700;
-        const STARTUP_BACKUP: u64 = 30_000 / TICK_MS;
-        const EVERY: u64 = 2 * 60_000 / TICK_MS;
-        let mut ticks: u64 = 0;
+        let state = app.state::<AppState>();
+        let mut first = true;
+        let mut backup_at = Instant::now() + FIRST_BACKUP;
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(TICK_MS));
-            app.state::<AppState>().flush_notes();
-            ticks += 1;
-            if ticks == STARTUP_BACKUP {
+            state.book.pause(ROUND);
+            state.flush_notes();
+            if Instant::now() < backup_at {
+                continue;
+            }
+            if std::mem::take(&mut first) {
                 autosave::auto(&app);
-            } else if ticks.is_multiple_of(EVERY) {
+            } else {
                 autosave::periodic(&app);
             }
+            backup_at = Instant::now() + BACKUP_EVERY;
         }
     });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // A second start with --new-note hands over to the running instance, which must then be
-    // allowed to bring its pane to the front.
-    if std::env::args().any(|a| a == "--new-note") {
-        // SAFETY: plain Win32 call; failure only means the pane may not take the focus.
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
-                windows::Win32::UI::WindowsAndMessaging::ASFW_ANY,
-            );
-        }
+    let context = tauri::generate_context!();
+    // Taken as Windows gives them: a folder name that is not proper Unicode must not end the
+    // program before it has begun.
+    let args: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    // When the program is running already it is told what to do, and this start is over before
+    // anything else has been loaded.
+    if handover::send(
+        &context.config().identifier,
+        args.get(1..).unwrap_or_default(),
+    ) {
+        return;
     }
     let result = tauri::Builder::default()
-        // Must be registered first: a second start hands its arguments to this one.
+        // Must be registered first: it catches a second start that comes so soon after this one
+        // that nobody was listening for requests yet.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             handle_action(app, cli::parse(&argv));
         }))
@@ -124,12 +138,13 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             // Notes made under the earlier name ("Memory Notes") come along on the first start.
             migrate::from_earlier_name(&data_dir);
             app.manage(AppState::new(data_dir));
             let handle = app.handle().clone();
+            requests::listen(&handle, handle_action);
             // The tray icon comes first; everything else follows in the background.
             tray::create(&handle)?;
             let later = handle.clone();
@@ -141,7 +156,6 @@ pub fn run() {
                 // Bring back the desktop notes that were on screen last time.
                 ui::restore_notes(&later);
             });
-            let args: Vec<String> = std::env::args().collect();
             // Autostart stays quietly in the tray; a start by the user opens the list.
             handle_action(&handle, cli::parse(&args));
             Ok(())
@@ -153,29 +167,34 @@ pub fn run() {
             {
                 ui::record_geometry(window.app_handle(), window.label());
             }
-            // Closing the notes list, About or Help only hides it; the app lives in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && matches!(window.label(), ui::MAIN | ui::ABOUT | ui::HELP)
-            {
-                api.prevent_close();
-                let _ = window.hide();
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Closing the notes list, About or Help only hides it; the app lives in the tray.
+                if matches!(window.label(), ui::MAIN | ui::ABOUT | ui::HELP) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                // A pane comes and goes with its folder window, not by Alt+F4.
+                if explorer::is_pane(window.label()) {
+                    api.prevent_close();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
-            commands::pane_content_height,
             commands::get_app_info,
             commands::get_settings,
             commands::set_context_menu,
             commands::set_autostart,
             commands::new_note,
             commands::open_note,
-            commands::folder_strips,
             commands::add_strip,
             commands::pane_ready,
+            commands::pane_drawn,
+            commands::reveal_note,
             commands::take_focus,
             commands::note_to_back,
             commands::close_note,
             commands::delete_note,
+            commands::drop_empty_note,
             commands::get_note,
             commands::save_note_content,
             commands::set_note_colour,
@@ -195,7 +214,7 @@ pub fn run() {
             commands::open_link,
             commands::quit_app,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
 
     match result {
         Ok(app) => app.run(|app, event| {

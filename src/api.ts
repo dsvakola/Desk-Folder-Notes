@@ -1,6 +1,7 @@
 // Typed wrappers around every Rust command. Types mirror the Rust structs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 export interface AppInfo {
   name: string;
@@ -63,6 +64,15 @@ export interface NoteSummary {
   deleted: number;
 }
 
+/** What a folder pane shows: the notes of one folder. */
+export interface PaneFolder {
+  /** Counts up; a smaller number is older news. */
+  turn: number;
+  /** The folder ("" when the pane has nothing to show). */
+  path: string;
+  strips: Note[];
+}
+
 export type LinkKind = "website" | "email";
 
 export const getAppInfo = (): Promise<AppInfo> => invoke("get_app_info");
@@ -74,22 +84,23 @@ export const setAutostart = (enabled: boolean): Promise<Settings> =>
 export const newNote = (folder?: string, near?: string): Promise<void> =>
   invoke("new_note", { folder: folder ?? null, near: near ?? null });
 export const openNote = (id: string): Promise<void> => invoke("open_note", { id });
-export const folderStrips = (path: string): Promise<Note[]> => invoke("folder_strips", { path });
 export const addStrip = (path: string, after?: string, colour?: number): Promise<Note> =>
   invoke("add_strip", { path, after: after ?? null, colour: colour ?? null });
-export interface PaneInit {
-  path: string;
-  focus: string | null;
-}
-export const paneReady = (): Promise<PaneInit> => invoke("pane_ready");
-/** Brings this window to the front with the keyboard focus. */
-export const paneContentHeight = (height: number): Promise<void> =>
-  invoke("pane_content_height", { height });
+/** Tells the program that this pane's page is loaded; resolves to what it has to show. */
+export const paneReady = (): Promise<PaneFolder> => invoke("pane_ready");
+/** The notes of `path` are drawn and need `height` physical pixels; the pane can be shown. */
+export const paneDrawn = (path: string, height: number): Promise<void> =>
+  invoke("pane_drawn", { path, height });
+/** Shows this note's window: in front and ready to type in, or quietly on the desktop. */
+export const revealNote = (focus: boolean): Promise<void> => invoke("reveal_note", { focus });
+/** Brings this window to the front with the keyboard, unless another program is in use. */
 export const takeFocus = (): Promise<void> => invoke("take_focus");
 /** Sends this desktop note behind other windows. */
 export const noteToBack = (): Promise<void> => invoke("note_to_back");
 export const closeNote = (id: string): Promise<void> => invoke("close_note", { id });
 export const deleteNote = (id: string): Promise<void> => invoke("delete_note", { id });
+/** Removes a note for good, provided it has no text. */
+export const dropEmptyNote = (id: string): Promise<void> => invoke("drop_empty_note", { id });
 export const getNote = (id: string): Promise<Note> => invoke("get_note", { id });
 export const saveNoteContent = (id: string, html: string, text: string): Promise<void> =>
   invoke("save_note_content", { id, html, text });
@@ -120,8 +131,29 @@ export const onSettingsChanged = (cb: (s: Settings) => void): Promise<UnlistenFn
 export const onBackupChanged = (cb: () => void): Promise<UnlistenFn> =>
   listen("backup-changed", () => cb());
 
+/** Listens to what is meant for this window alone. (A plain `listen` also hears what is sent to
+    the other windows.) */
+const listenHere = <T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> =>
+  getCurrentWebviewWindow().listen<T>(event, (e) => cb(e.payload));
+
+/** Notes were added, removed or changed (told to the notes list only). */
 export const onNotesChanged = (cb: () => void): Promise<UnlistenFn> =>
-  listen("notes-changed", () => cb());
+  listenHere("notes-changed", cb);
+
+/** This desktop note was asked for: it is in front now. */
+export const onNoteFocus = (cb: () => void): Promise<UnlistenFn> => listenHere("note-focus", cb);
+/** This desktop note was changed elsewhere (a backup was restored). */
+export const onNoteChanged = (cb: (n: Note) => void): Promise<UnlistenFn> =>
+  listenHere("note-changed", cb);
+
+/** This pane has another folder to show, or the notes of its folder changed. */
+export const onPaneFolder = (cb: (f: PaneFolder) => void): Promise<UnlistenFn> =>
+  listenHere("pane-folder", cb);
+/** The strip with this id was just made; it gets the caret. */
+export const onPaneFocus = (cb: (id: string) => void): Promise<UnlistenFn> =>
+  listenHere("pane-focus", cb);
+/** The Explorer window has gone on to a folder without notes. */
+export const onPaneLeft = (cb: () => void): Promise<UnlistenFn> => listenHere("pane-left", cb);
 
 /** Turns a rejected command into a readable sentence. */
 export function errorText(e: unknown): string {

@@ -5,7 +5,8 @@ Everything needed to submit the MSIX in Partner Center (product type "MSIX or PW
 ## 1. Make the package
 
 1. Double-click `build-release.bat` (builds the program).
-2. Double-click `build-msix.bat`. It writes `Release\DeskFolderNotes_<version>_x64.msix`.
+2. Double-click `build-msix.bat`. It builds the right-click menu component (`shellext`) and writes
+   `Release\DeskFolderNotes_<version>_x64.msix`.
 3. Upload that one file under **Packages** in the submission. It is not signed; the Store signs it.
 4. The package version is `<version>.0` (for example `1.0.1.0`). The Store needs every new upload
    to have a higher version, and keeps the last number at 0.
@@ -53,17 +54,23 @@ The program is a desktop (Win32) application written in Rust with the WebView2 c
 trust to place note windows on the desktop, to follow the position of Explorer windows (so the notes
 pane sits beside them), and to write its own data and backups.
 
-**unvirtualizedResources**
-The program adds a "New Desk & Folder Note" command to the Windows desktop and folder right-click menu
-(HKEY_CURRENT_USER\Software\Classes\DesktopBackground and \Directory\Background) and a start-up entry,
-both created only for the current user and removable from the program's own settings. Windows Explorer
-must see these registry keys, so registry virtualization is turned off for this package
-(`RegistryWriteVirtualization` = disabled). The program does not write anywhere else outside its own
-data folder and the backup folder the user chooses.
+No other restricted capability is used (`unvirtualizedResources` is not needed any more). The right-click
+command is declared in the package manifest, see section 4.
 
-## 4. Notes for certification testers
+## 4. The right-click command
 
-- Windows 11: right-click the desktop, choose **Show more options**, then **New Desk & Folder Note**.
+Whatever a Store program writes to the registry stays private to that program, so Explorer never sees a
+menu entry added that way. The Store version therefore declares **New Desk & Folder Note** in
+`msix/AppxManifest.xml` (`windows.fileExplorerContextMenus`, type `Directory\Background`, which covers
+folders, drives and the desktop, on Windows 10 version 1809 and later and on Windows 11). Explorer gets
+the entry from a small component, `desk_folder_notes_menu.dll`, built from `shellext`. Windows adds the
+entry when the app is installed and removes it when the app is uninstalled. The switch
+**Show in right-click menu** works in the Store version too.
+
+## 5. Notes for certification testers
+
+- Right-click an empty place on the desktop, choose **New Desk & Folder Note** (Windows 11: in the main
+  menu; Windows 10: in the normal menu).
 - Right-click the empty background of any folder window, choose the same entry. A notes pane opens at
   the right edge of that window; type in it; Ctrl+Enter starts another note.
 - Tray icon (bottom right): left-click opens the notes list; the **?** icon opens Help, **i** opens About.
@@ -71,16 +78,15 @@ data folder and the backup folder the user chooses.
 - No sign-in or network is needed. The program needs the Microsoft Edge WebView2 Runtime, which is part
   of Windows 11 and of current Windows 10.
 
-## 5. Before the first upload, check once on a PC
+## 6. Before an upload, check once on a PC
 
 1. Install the MSIX (it must be signed for a local test; Partner Center's flight/test option can be used
    instead of signing yourself).
 2. Confirm: the tray icon appears; the right-click entry works from the desktop and from a folder;
    **Start with Windows** keeps working after a restart; **Back up now** creates a file.
-3. Uninstall: the right-click entry is left behind if it is still switched on. Turn off
-   **Show in right-click menu** in the notes list before removing the Store version.
+3. Uninstall: the right-click entry goes away with the app.
 
-## 6. Moving from "Memory Notes"
+## 7. Moving from "Memory Notes"
 
 The first start of this version copies the notes and settings of the earlier "Memory Notes" and removes
 its old right-click and start-up entries. The earlier version can then be uninstalled.

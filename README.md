@@ -4,7 +4,7 @@ Offline sticky notes for Windows: on the desktop, and in a notes pane beside Exp
 
 _Earlier versions were called "Memory Notes". Notes and settings are brought over automatically on the first start._
 
-- **Version:** 1.0.5
+- **Version:** 1.1.0
 - **Developed by:** Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
 - **Website:** https://vsa.edu.in/software/
 - **Email:** softinquiry@vsa.edu.in
@@ -17,7 +17,9 @@ Desktop and tray:
 - Lives in the system tray, with no taskbar button. Only one copy runs at a time.
 - Starts with Windows (can be turned off from the tray or the Notes list).
 - **New Desk & Folder Note** on the right-click menu of the desktop and of any folder background.
-  On Windows 11 it is under **Show more options**. Installed per user, no administrator rights needed.
+  The Microsoft Store version shows it directly in the Windows 11 and Windows 10 menu, through a small
+  menu component (`shellext`). The installer and portable versions add it to the classic menu, which
+  on Windows 11 is under **Show more options**. Installed per user, no administrator rights needed.
 - Desktop notes with saved text (bold, italic, underline, strikethrough, bulleted and numbered lists),
   seven colours, size and position. Open notes come back where they were when the app starts or you
   sign in, and move onto a visible screen if their monitor is gone.
@@ -39,7 +41,8 @@ Explorer notes pane:
 - Choose **New Desk & Folder Note** on a folder background and a transparent pane opens at the right edge
   of that Explorer window, full height. The folder's notes are shown in it as white strips, each
   with a coloured bar on the left.
-- Click and type. **Enter** starts a new line; **Ctrl+Enter** starts a new note below in the next colour.
+- A new note has the cursor in it: just type. **Enter** starts a new line; **Ctrl+Enter** starts a new
+  note below in the next colour.
   Ctrl+B / I / U / T format the text.
 - Right-click a note for Cut, Copy, Paste, formatting, New note below, colour and Delete note.
   An emptied note is removed by itself.
@@ -64,7 +67,8 @@ Requirements: Windows 10/11, Rust (stable, MSVC), Node.js with pnpm (`corepack e
 - Development: `pnpm install`, then `pnpm tauri dev`
 - Release: double-click `build-release.bat`. The `Release` folder then holds
   `DeskFolderNotes_<version>_Setup.exe` (installer) and `DeskFolderNotes_<version>_Portable.exe`.
-- Microsoft Store: after `build-release.bat`, double-click `build-msix.bat`. It adds
-  `DeskFolderNotes_<version>_x64.msix` to `Release`. See [docs/store-submission.md](docs/store-submission.md).
+- Microsoft Store: after `build-release.bat`, double-click `build-msix.bat`. It builds the menu component
+  in `shellext` and adds `DeskFolderNotes_<version>_x64.msix` to `Release`.
+  See [docs/store-submission.md](docs/store-submission.md).
 
 Built with Tauri v2, Rust and TypeScript.

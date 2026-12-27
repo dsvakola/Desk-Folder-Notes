@@ -184,7 +184,6 @@ html:has(.pane), body.pane { height: 100%; margin: 0; }
 .strip b { font-weight: 700; }
 .strip u { text-decoration: underline; }
 .strip s { text-decoration: line-through; }
-.strips-fill { flex: 1 0 24px; cursor: text; }
 
 /* Toolbar icons (Help ?, About i) */
 .toolbar-actions { display: flex; align-items: center; gap: 6px; }

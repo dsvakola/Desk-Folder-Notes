@@ -60,43 +60,23 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
-            let r = match event.id.as_ref() {
-                "new" => {
-                    let a = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(e) = ui::new_note(&a, NoteTarget::Desktop, None) {
-                            eprintln!("Tray action failed: {e}");
-                        }
-                    });
-                    Ok(())
-                }
-                "list" => ui::show_main(app),
-                "help" => ui::show_help(app),
-                "about" => {
-                    let a = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(e) = ui::show_about(&a) {
-                            eprintln!("Tray action failed: {e}");
-                        }
-                    });
-                    Ok(())
-                }
-                "autostart" => {
-                    let on = !app.state::<AppState>().settings().autostart_enabled;
-                    commands::apply_autostart(app, on).map(|_| ())
-                }
-                "ctxmenu" => {
-                    let on = !app.state::<AppState>().settings().context_menu_enabled;
-                    commands::apply_context_menu(app, on).map(|_| ())
-                }
-                "quit" => {
-                    app.exit(0);
-                    Ok(())
-                }
-                _ => Ok(()),
-            };
-            if let Err(e) = r {
-                eprintln!("Tray action failed: {e}");
+            // The menu calls this on the window thread. Everything that builds a window,
+            // writes to disk or asks Windows for something goes to a worker.
+            match event.id.as_ref() {
+                "new" => beside(app, |a| ui::new_note(a, NoteTarget::Desktop, None)),
+                "list" => beside(app, ui::show_main),
+                "help" => beside(app, ui::show_help),
+                "about" => beside(app, ui::show_about),
+                "autostart" => beside(app, |a| {
+                    let on = !a.state::<AppState>().settings().autostart_enabled;
+                    commands::apply_autostart(a, on).map(|_| ())
+                }),
+                "ctxmenu" => beside(app, |a| {
+                    let on = !a.state::<AppState>().settings().context_menu_enabled;
+                    commands::apply_context_menu(a, on).map(|_| ())
+                }),
+                "quit" => app.exit(0),
+                _ => {}
             }
         })
         .on_tray_icon_event(|tray, event| {
@@ -106,19 +86,32 @@ pub fn create(app: &AppHandle) -> AppResult<()> {
                 ..
             } = event
             {
-                let _ = ui::show_main(tray.app_handle());
+                beside(tray.app_handle(), ui::show_main);
             }
         })
         .build(app)?;
     Ok(())
 }
 
+/// Runs a menu action on a worker thread.
+fn beside(app: &AppHandle, action: impl FnOnce(&AppHandle) -> AppResult<()> + Send + 'static) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = action(&app) {
+            eprintln!("Tray action failed: {e}");
+            // A tick mark that was clicked goes back to what is true.
+            sync_checks(&app);
+        }
+    });
+}
+
 /// Keeps the tray tick marks in step with the saved settings.
 pub fn sync_checks(app: &AppHandle) {
-    let s = app.state::<AppState>().settings();
-    if let Ok(g) = app.state::<AppState>().tray_checks.lock()
-        && let Some(c) = g.as_ref()
-    {
+    let state = app.state::<AppState>();
+    let s = state.settings();
+    // Changing a tick mark waits for the window thread, so nothing may be locked meanwhile.
+    let checks = state.tray_checks.lock().ok().and_then(|g| g.clone());
+    if let Some(c) = checks {
         let _ = c.autostart.set_checked(s.autostart_enabled);
         let _ = c.context_menu.set_checked(s.context_menu_enabled);
     }

@@ -1,0 +1,36 @@
+[package]
+name = "desk-folder-notes-menu"
+version = "1.1.0"
+description = "Desk & Folder Notes - right-click command of the Microsoft Store package"
+authors = ["Prof. Dattaraj S. Vidyasagar", "Prof. Yash D. Vidyasagar"]
+license-file = "../LICENSE"
+repository = "https://github.com/dsvakola/Desk-Folder-Notes"
+edition = "2024"
+
+[lib]
+name = "desk_folder_notes_menu"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Ole",
+  "Win32_System_SystemServices",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

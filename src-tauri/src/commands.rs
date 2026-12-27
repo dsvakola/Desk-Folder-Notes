@@ -5,12 +5,14 @@ use crate::backup;
 use crate::cli::NoteTarget;
 use crate::context_menu;
 use crate::error::{AppError, AppResult};
+use crate::explorer::{self, PaneFolder};
+use crate::foreground;
 use crate::notes::{COLOUR_COUNT, Note, NoteSummary, now_ms};
 use crate::settings::{self, Settings};
 use crate::state::AppState;
 use crate::{tray, ui};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Webview, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -51,18 +53,21 @@ pub fn get_settings(app: AppHandle) -> Settings {
     app.state::<AppState>().settings()
 }
 
+// Which commands are async matters here. A plain command runs on the thread that runs every
+// window, so all of them stand still until it returns: it must be quick and never touch the
+// disk. An async command runs beside it. Commands that build windows must be async, as
+// building one on the window thread deadlocks on Windows.
+
 #[tauri::command]
-pub fn set_context_menu(app: AppHandle, enabled: bool) -> AppResult<Settings> {
+pub async fn set_context_menu(app: AppHandle, enabled: bool) -> AppResult<Settings> {
     apply_context_menu(&app, enabled)
 }
 
 #[tauri::command]
-pub fn set_autostart(app: AppHandle, enabled: bool) -> AppResult<Settings> {
+pub async fn set_autostart(app: AppHandle, enabled: bool) -> AppResult<Settings> {
     apply_autostart(&app, enabled)
 }
 
-// Commands that create windows must be async: a sync command runs on the
-// main thread, and building a webview there deadlocks on Windows.
 #[tauri::command]
 pub async fn new_note(
     app: AppHandle,
@@ -81,14 +86,6 @@ pub async fn open_note(app: AppHandle, id: String) -> AppResult<()> {
     ui::open_note(&app, &id)
 }
 
-/// The notes (strips) of a folder pane, top to bottom.
-#[tauri::command]
-pub fn folder_strips(app: AppHandle, path: String) -> AppResult<Vec<Note>> {
-    let key = crate::paths::key(&path);
-    app.state::<AppState>()
-        .read_notes(|s| s.folder_strips(&key).into_iter().cloned().collect())
-}
-
 /// Adds a strip to a folder pane, after strip `after` when given.
 #[tauri::command]
 pub fn add_strip(
@@ -100,40 +97,58 @@ pub fn add_strip(
     ui::add_strip(&app, &path, after.as_deref(), colour)
 }
 
-/// Brings the calling window to the front with the keyboard focus, even when another
-/// program (Explorer, after its right-click menu) is in front.
+/// Puts the keyboard into the page of a window that is in front.
+fn focus_page(window: &WebviewWindow) -> AppResult<()> {
+    let page: &Webview = window.as_ref();
+    page.set_focus()?;
+    Ok(())
+}
+
+/// Shows the calling note's window for the first time, its page being drawn. With `focus` it
+/// comes to the front, ready to type in. Without, it takes its place on the desktop, and the
+/// keyboard and the front stay with whatever the user is doing.
 #[tauri::command]
-pub fn take_focus(window: tauri::WebviewWindow) -> AppResult<()> {
-    #[cfg(windows)]
-    if let Ok(h) = window.hwnd() {
-        // SAFETY: the handle belongs to this live window.
-        unsafe { crate::explorer::force_foreground(h) };
+pub fn reveal_note(window: WebviewWindow, focus: bool) -> AppResult<()> {
+    if focus {
+        window.show()?;
+        foreground::bring_forward(window.hwnd()?);
+        focus_page(&window)
+    } else {
+        foreground::place_above_desktop(window.hwnd()?, true);
+        Ok(())
     }
-    window.set_focus()?;
+}
+
+/// Gives the calling window the keyboard, unless the user has gone on to another program.
+#[tauri::command]
+pub fn take_focus(window: WebviewWindow) -> AppResult<()> {
+    if foreground::may_take_keyboard() {
+        foreground::bring_forward(window.hwnd()?);
+        focus_page(&window)?;
+    }
     Ok(())
 }
 
 /// Sends a desktop note behind every other window but just above the desktop icons,
 /// so it stays on the desktop.
 #[tauri::command]
-pub fn note_to_back(window: tauri::WebviewWindow) {
-    #[cfg(windows)]
-    if let Ok(h) = window.hwnd() {
-        // SAFETY: the handle belongs to this live window; only its stacking changes.
-        unsafe { crate::explorer::place_above_desktop(h) };
-    }
+pub fn note_to_back(window: WebviewWindow) -> AppResult<()> {
+    foreground::place_above_desktop(window.hwnd()?, false);
+    Ok(())
 }
 
-/// A pane's page has loaded; it may be shown next to its Explorer window.
+/// A pane's page has loaded. Returns the folder it has to show (none for the pane that is
+/// kept ready for the next window).
 #[tauri::command]
-pub fn pane_ready(window: tauri::Window) -> crate::explorer::PaneInit {
-    crate::explorer::pane_ready(window.app_handle(), window.label())
+pub fn pane_ready(window: WebviewWindow) -> PaneFolder {
+    explorer::pane_ready(window.label())
 }
 
-/// The pane reports the height of its strips so it can be no taller than that.
+/// A pane's page has drawn the notes of `path`. The pane gets their height, so that it covers
+/// no more of the desktop than they do.
 #[tauri::command]
-pub fn pane_content_height(window: tauri::Window, height: f64) {
-    crate::explorer::pane_content(window.label(), height);
+pub fn pane_drawn(window: WebviewWindow, path: String, height: f64) {
+    explorer::pane_drawn(window.label(), &path, height);
 }
 
 #[tauri::command]
@@ -153,37 +168,70 @@ pub fn get_note(app: AppHandle, id: String) -> AppResult<Note> {
         .ok_or_else(|| AppError::Other("That note no longer exists.".into()))
 }
 
-/// Saves a note's text. `html` is the formatted text, `text` the plain text.
+/// Removes a note without text for good: Recently deleted is for notes worth keeping.
 #[tauri::command]
-pub fn save_note_content(app: AppHandle, id: String, html: String, text: String) -> AppResult<()> {
-    if html.len() > MAX_NOTE_BYTES || text.len() > MAX_NOTE_BYTES {
-        return Err(AppError::Other("This note is too long to save.".into()));
-    }
-    let changed = app.state::<AppState>().edit_notes(|s| {
-        s.get_mut(&id).map(|n| {
-            n.html = html;
-            n.text = text;
-            n.updated = now_ms();
-        })
+pub fn drop_empty_note(app: AppHandle, id: String) -> AppResult<()> {
+    let folder = app.state::<AppState>().edit_notes(|s| {
+        let empty = s.get(&id).is_some_and(|n| n.text.trim().is_empty());
+        let folder = ui::folder_of(s, &id).filter(|_| empty);
+        if empty {
+            s.remove(&id);
+        }
+        folder
     })?;
-    if changed.is_some() {
-        let _ = app.emit(ui::NOTES_CHANGED, ());
+    if let Some(path) = folder {
+        explorer::strips_changed(&path, None);
+        explorer::sync_async();
     }
+    ui::tell_list(&app);
     Ok(())
 }
 
+/// Saves a note's text. `html` is the formatted text, `text` the plain text.
+/// Not async: two saves that follow each other closely must not overtake one another.
 #[tauri::command]
-pub fn set_note_colour(app: AppHandle, id: String, colour: u8) -> AppResult<()> {
+pub fn save_note_content(
+    window: WebviewWindow,
+    id: String,
+    html: String,
+    text: String,
+) -> AppResult<()> {
+    if html.len() > MAX_NOTE_BYTES || text.len() > MAX_NOTE_BYTES {
+        return Err(AppError::Other("This note is too long to save.".into()));
+    }
+    let state = window.state::<AppState>();
+    let same = state.read_notes(|s| s.get(&id).is_none_or(|n| n.html == html && n.text == text))?;
+    if same {
+        return Ok(());
+    }
+    change_note(&window, &id, |n| {
+        n.html = html;
+        n.text = text;
+    })
+}
+
+#[tauri::command]
+pub fn set_note_colour(window: WebviewWindow, id: String, colour: u8) -> AppResult<()> {
     if colour >= COLOUR_COUNT {
         return Err(AppError::Other("Unknown note colour.".into()));
     }
-    app.state::<AppState>().edit_notes(|s| {
-        if let Some(n) = s.get_mut(&id) {
-            n.colour = colour;
+    change_note(&window, &id, |n| n.colour = colour)
+}
+
+/// Changes a note on behalf of `window`, and tells whoever else shows it.
+fn change_note(window: &WebviewWindow, id: &str, f: impl FnOnce(&mut Note)) -> AppResult<()> {
+    let folder = window.state::<AppState>().edit_notes(|s| {
+        if let Some(n) = s.get_mut(id) {
+            f(n);
             n.updated = now_ms();
         }
+        ui::folder_of(s, id)
     })?;
-    let _ = app.emit(ui::NOTES_CHANGED, ());
+    if let Some(path) = folder {
+        // The same folder can be open in a second Explorer window.
+        explorer::strips_changed(&path, Some(window.label()));
+    }
+    ui::tell_list(window.app_handle());
     Ok(())
 }
 
@@ -203,10 +251,15 @@ pub fn list_notes(
 /// Brings a note back from Recently deleted.
 #[tauri::command]
 pub fn restore_note(app: AppHandle, id: String) -> AppResult<()> {
-    app.state::<AppState>()
-        .edit_notes(|s| s.restore(&id, now_ms()))?;
-    crate::explorer::sync_async();
-    let _ = app.emit(ui::NOTES_CHANGED, ());
+    let folder = app.state::<AppState>().edit_notes(|s| {
+        s.restore(&id, now_ms());
+        ui::folder_of(s, &id)
+    })?;
+    if let Some(path) = folder {
+        explorer::strips_changed(&path, None);
+        explorer::sync_async();
+    }
+    ui::tell_list(&app);
     Ok(())
 }
 
@@ -218,7 +271,7 @@ pub fn purge_note(app: AppHandle, id: String) -> AppResult<()> {
             s.remove(&id);
         }
     })?;
-    let _ = app.emit(ui::NOTES_CHANGED, ());
+    ui::tell_list(&app);
     Ok(())
 }
 
@@ -226,7 +279,7 @@ pub fn purge_note(app: AppHandle, id: String) -> AppResult<()> {
 #[tauri::command]
 pub fn empty_trash(app: AppHandle) -> AppResult<()> {
     app.state::<AppState>().edit_notes(|s| s.empty_trash())?;
-    let _ = app.emit(ui::NOTES_CHANGED, ());
+    ui::tell_list(&app);
     Ok(())
 }
 
@@ -241,12 +294,12 @@ pub async fn open_help(app: AppHandle) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn get_backup_info(app: AppHandle) -> BackupInfo {
+pub async fn get_backup_info(app: AppHandle) -> BackupInfo {
     autosave::info(&app)
 }
 
 #[tauri::command]
-pub fn set_backup_enabled(app: AppHandle, enabled: bool) -> AppResult<BackupInfo> {
+pub async fn set_backup_enabled(app: AppHandle, enabled: bool) -> AppResult<BackupInfo> {
     update_settings(&app, |s| s.backup_enabled = enabled)?;
     if enabled {
         autosave::auto(&app);
@@ -277,7 +330,7 @@ pub async fn choose_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
 
 /// Goes back to the default backup folder (Documents\Desk and Folder Notes Backup).
 #[tauri::command]
-pub fn reset_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
+pub async fn reset_backup_folder(app: AppHandle) -> AppResult<BackupInfo> {
     update_settings(&app, |s| s.backup_path.clear())?;
     autosave::auto(&app);
     Ok(autosave::info(&app))
@@ -314,8 +367,11 @@ pub async fn restore_backup(app: AppHandle) -> AppResult<usize> {
     let state = app.state::<AppState>();
     let n = state.edit_notes(|s| backup::merge(s, theirs))?;
     state.flush_notes();
-    crate::explorer::sync_async();
-    let _ = app.emit(ui::NOTES_CHANGED, ());
+    // Whatever is on screen shows the notes as they are now.
+    ui::reload_open_notes(&app);
+    explorer::all_strips_changed();
+    explorer::sync_async();
+    ui::tell_list(&app);
     Ok(n)
 }
 
@@ -358,15 +414,13 @@ fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) -> AppResult<
     Ok(updated)
 }
 
+/// Reaches the registry, or the disk: not for the window thread.
 pub fn apply_context_menu(app: &AppHandle, enabled: bool) -> AppResult<Settings> {
-    if enabled {
-        context_menu::register(&crate::package::launch_exe()?)?;
-    } else {
-        context_menu::unregister()?;
-    }
+    context_menu::apply(enabled)?;
     update_settings(app, |s| s.context_menu_enabled = enabled)
 }
 
+/// Asks the Task Scheduler, which can take a while: not for the window thread.
 pub fn apply_autostart(app: &AppHandle, enabled: bool) -> AppResult<Settings> {
     if enabled {
         enable_startup(app);

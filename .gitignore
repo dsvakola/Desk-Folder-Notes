@@ -26,6 +26,7 @@ dist-ssr
 # Build output
 Release/
 src-tauri/target/
+shellext/target/
 src-tauri/gen/
 package-lock.json
 yarn.lock

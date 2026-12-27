@@ -4,7 +4,9 @@ use crate::cli::NoteTarget;
 use crate::error::{AppError, AppResult};
 use crate::explorer;
 use crate::geometry::{Rect, cascade_in, fit_on_screen};
-use crate::notes::{COLOUR_COUNT, DEFAULT_HEIGHT, DEFAULT_WIDTH, Note, NoteKind, now_ms};
+use crate::notes::{
+    COLOUR_COUNT, DEFAULT_HEIGHT, DEFAULT_WIDTH, Note, NoteKind, NoteStore, now_ms,
+};
 use crate::paths;
 use crate::state::AppState;
 use tauri::{
@@ -15,8 +17,12 @@ use tauri::{
 pub const MAIN: &str = "main";
 pub const ABOUT: &str = "about";
 pub const HELP: &str = "help";
-/// Event sent to every window when notes are added, removed or changed.
-pub const NOTES_CHANGED: &str = "notes-changed";
+/// Tells the notes list that notes were added, removed or changed. Only the list needs to
+/// know: the note windows and panes that are affected are told themselves. (Telling every
+/// window about every pause in typing kept all of them busy.)
+pub fn tell_list(app: &AppHandle) {
+    let _ = app.emit_to(MAIN, "notes-changed", ());
+}
 
 /// Shows the "Notes list" window. It is built the first time it is wanted, not at start-up,
 /// so the tray icon appears sooner when Windows starts.
@@ -47,6 +53,7 @@ pub fn show_main(app: &AppHandle) -> AppResult<()> {
 }
 
 /// Shows the Help window (built when first wanted).
+/// Not on the window thread: building a window there can deadlock on Windows.
 pub fn show_help(app: &AppHandle) -> AppResult<()> {
     if let Some(w) = app.get_webview_window(HELP) {
         w.unminimize()?;
@@ -151,57 +158,54 @@ fn scale_at(app: &AppHandle, r: Rect) -> f64 {
 /// Creates a note, opens it and tells the notes list.
 pub fn new_note(app: &AppHandle, target: NoteTarget, near: Option<String>) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let (kind, path) = match target {
-        NoteTarget::Desktop => (NoteKind::Desktop, String::new()),
-        NoteTarget::Folder(p) => (NoteKind::Folder, p),
-    };
-    if kind == NoteKind::Folder {
-        return new_folder_note(app, path);
+    if let NoteTarget::Folder(path) = target {
+        return new_folder_note(app, &path);
     }
-    let areas = work_areas(app);
-    let now = now_ms();
-    let id = state.next_note_id();
-    let note = state.edit_notes(|store| {
-        let near_note = near
-            .as_deref()
-            .and_then(|id| store.get(id))
-            .filter(|n| n.placed);
-        let (w, h) = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
-        let probe = near_note.map(|n| Rect::new(n.x, n.y, 1, 1));
-        let scale = probe.map(|r| scale_at(app, r)).unwrap_or(1.0);
-        let (pw, ph) = ((w * scale).round() as i32, (h * scale).round() as i32);
-        let step = (CASCADE * scale).round() as i32;
-        let wanted = match near_note {
-            Some(n) => Rect::new(n.x + step, n.y + step, pw, ph),
-            None => {
-                let primary = areas.first().copied().unwrap_or(Rect::new(0, 0, 1280, 720));
-                let s = scale_at(app, primary);
-                let (pw, ph) = ((w * s).round() as i32, (h * s).round() as i32);
-                let open_here = store.notes.iter().filter(|n| n.open).count();
-                cascade_in(primary, pw, ph, open_here, (CASCADE * s).round() as i32)
-            }
-        };
-        let fitted = fit_on_screen(wanted, &areas);
-        let note = Note {
-            id,
-            kind,
-            path,
-            colour: near_note.map(|n| n.colour).unwrap_or(0),
-            x: fitted.x,
-            y: fitted.y,
-            width: w,
-            height: h,
-            placed: true,
-            created: now,
-            updated: now,
-            ..Note::default()
-        };
-        store.notes.push(note.clone());
-        note
+    // Everything about the screens is asked before the notes are locked: the answers come from
+    // the window thread, which may itself be waiting for the notes. Then neither would go on.
+    let (near_note, open_here) = state.read_notes(|s| {
+        (
+            near.as_deref()
+                .and_then(|id| s.get(id))
+                .filter(|n| n.placed)
+                .cloned(),
+            s.notes.iter().filter(|n| n.open).count(),
+        )
     })?;
-    build_note_window(app, &note)?;
-    state.flush_notes();
-    let _ = app.emit(NOTES_CHANGED, ());
+    let areas = work_areas(app);
+    let primary = areas.first().copied().unwrap_or(Rect::new(0, 0, 1280, 720));
+    let scale = scale_at(
+        app,
+        near_note
+            .as_ref()
+            .map_or(primary, |n| Rect::new(n.x, n.y, 1, 1)),
+    );
+    let (w, h) = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    let (pw, ph) = ((w * scale).round() as i32, (h * scale).round() as i32);
+    let step = (CASCADE * scale).round() as i32;
+    let wanted = match &near_note {
+        Some(n) => Rect::new(n.x + step, n.y + step, pw, ph),
+        None => cascade_in(primary, pw, ph, open_here, step),
+    };
+    let fitted = fit_on_screen(wanted, &areas);
+    let now = now_ms();
+    let note = Note {
+        id: state.next_note_id(),
+        kind: NoteKind::Desktop,
+        colour: near_note.map_or(0, |n| n.colour),
+        x: fitted.x,
+        y: fitted.y,
+        width: w,
+        height: h,
+        placed: true,
+        created: now,
+        updated: now,
+        ..Note::default()
+    };
+    state.edit_notes(|s| s.notes.push(note.clone()))?;
+    state.save_soon();
+    build_note_window(app, &note, Opened::ByUser)?;
+    tell_list(app);
     crate::autosave::auto(app);
     Ok(())
 }
@@ -214,11 +218,23 @@ pub fn add_strip(
     after: Option<&str>,
     colour: Option<u8>,
 ) -> AppResult<Note> {
+    let note = insert_strip(app, folder, after, colour)?;
+    strip_added(app, &note);
+    Ok(note)
+}
+
+/// Puts a new strip among the notes (in memory only).
+fn insert_strip(
+    app: &AppHandle,
+    folder: &str,
+    after: Option<&str>,
+    colour: Option<u8>,
+) -> AppResult<Note> {
     let state = app.state::<AppState>();
     let key = paths::key(folder);
     let now = now_ms();
     let id = state.next_note_id();
-    let note = state.edit_notes(|s| {
+    state.edit_notes(|s| {
         let strips = s.folder_strips(&key);
         let neighbour = after
             .and_then(|a| strips.iter().find(|n| n.id == a))
@@ -242,21 +258,28 @@ pub fn add_strip(
         };
         s.notes.push(note.clone());
         note
-    })?;
-    state.flush_notes();
+    })
+}
+
+/// Brings a new strip on screen, and to disk.
+fn strip_added(app: &AppHandle, note: &Note) {
+    app.state::<AppState>().save_soon();
+    explorer::strips_changed(&note.path, None);
     explorer::sync_async();
-    let _ = app.emit(NOTES_CHANGED, ());
+    tell_list(app);
     crate::autosave::auto(app);
-    Ok(note)
 }
 
 /// A new note for an Explorer folder (from the right-click menu): a new strip in that
 /// folder's pane, ready to type in.
-fn new_folder_note(app: &AppHandle, path: String) -> AppResult<()> {
-    // The menu can arrive before the watcher has noticed the window.
-    explorer::refresh_now();
-    let note = add_strip(app, &path, None, None)?;
-    explorer::focus_note(&note.id);
+fn new_folder_note(app: &AppHandle, folder: &str) -> AppResult<()> {
+    let note = insert_strip(app, folder, None, None)?;
+    // Asked for before the pane is brought up, so that whoever shows it also gives it the
+    // keyboard.
+    explorer::focus_note(&note);
+    strip_added(app, &note);
+    // The menu can be quicker than the watcher, which may not know this window yet.
+    explorer::look_now();
     Ok(())
 }
 
@@ -274,10 +297,12 @@ pub fn open_note(app: &AppHandle, id: &str) -> AppResult<()> {
         }
         return Ok(());
     }
-    if let Some(w) = app.get_webview_window(&note_label(id)) {
+    let label = note_label(id);
+    if let Some(w) = app.get_webview_window(&label) {
         w.unminimize()?;
         w.show()?;
-        w.set_focus()?;
+        explorer::give_keyboard(app, &label, w.hwnd()?.0 as isize);
+        app.emit_to(&label, "note-focus", ())?;
         return Ok(());
     }
     let state = app.state::<AppState>();
@@ -289,9 +314,9 @@ pub fn open_note(app: &AppHandle, id: &str) -> AppResult<()> {
             })
         })?
         .ok_or_else(|| AppError::Other("That note no longer exists.".into()))?;
-    build_note_window(app, &note)?;
-    state.flush_notes();
-    let _ = app.emit(NOTES_CHANGED, ());
+    state.save_soon();
+    build_note_window(app, &note, Opened::ByUser)?;
+    tell_list(app);
     Ok(())
 }
 
@@ -308,16 +333,48 @@ pub fn restore_notes(app: &AppHandle) {
         })
         .unwrap_or_default();
     for n in notes {
-        if let Err(e) = build_note_window(app, &n) {
+        if let Err(e) = build_note_window(app, &n, Opened::AtStart) {
             eprintln!("Could not restore a note: {e}");
         }
     }
 }
 
+/// Has the open desktop notes show their text and colour as saved (a restored backup can
+/// hold newer ones).
+pub fn reload_open_notes(app: &AppHandle) {
+    let notes: Vec<Note> = app
+        .state::<AppState>()
+        .read_notes(|s| {
+            s.notes
+                .iter()
+                .filter(|n| n.open && n.kind == NoteKind::Desktop && n.deleted == 0)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    for n in notes {
+        let _ = app.emit_to(note_label(&n.id), "note-changed", &n);
+    }
+}
+
+/// Why a note's window opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    /// The user asked for the note: it comes to the front, ready to type in.
+    ByUser,
+    /// The program has just started: the note takes its place on the desktop, and the keyboard
+    /// and the front stay with whatever the user is doing.
+    AtStart,
+}
+
 /// Builds the (initially hidden) window for a note at its saved size and place.
 /// The note page reveals the window once it has painted.
-pub fn build_note_window(app: &AppHandle, note: &Note) -> AppResult<()> {
-    let url = format!("note.html?id={}", encode(&note.id));
+pub fn build_note_window(app: &AppHandle, note: &Note, opened: Opened) -> AppResult<()> {
+    let by_user = opened == Opened::ByUser;
+    let mut url = format!("note.html?id={}", encode(&note.id));
+    if !by_user {
+        url.push_str("&quiet=1");
+    }
     let win = WebviewWindowBuilder::new(app, note_label(&note.id), WebviewUrl::App(url.into()))
         .title("Desk & Folder Notes")
         .decorations(false)
@@ -326,6 +383,7 @@ pub fn build_note_window(app: &AppHandle, note: &Note) -> AppResult<()> {
         .inner_size(note.width, note.height)
         .min_inner_size(220.0, 180.0)
         .skip_taskbar(true)
+        .focused(by_user)
         .visible(false)
         .build()?;
     if note.placed {
@@ -377,33 +435,44 @@ pub fn record_geometry(app: &AppHandle, label: &str) {
 /// Closes a note's window; the note stays saved and listed.
 pub fn close_note(app: &AppHandle, id: &str) -> AppResult<()> {
     record_geometry(app, &note_label(id));
-    let state = app.state::<AppState>();
-    state.edit_notes(|s| {
+    app.state::<AppState>().edit_notes(|s| {
         if let Some(n) = s.get_mut(id) {
             n.open = false;
         }
     })?;
-    if let Some(w) = app.get_webview_window(&note_label(id)) {
-        w.destroy()?;
-    }
-    state.flush_notes();
-    explorer::sync_async();
-    let _ = app.emit(NOTES_CHANGED, ());
-    Ok(())
+    note_gone(app, id)
 }
 
 /// Moves a note to Recently deleted and closes its window.
 pub fn delete_note(app: &AppHandle, id: &str) -> AppResult<()> {
-    let state = app.state::<AppState>();
     record_geometry(app, &note_label(id));
-    state.edit_notes(|s| s.trash(id, now_ms()))?;
+    let folder = app.state::<AppState>().edit_notes(|s| {
+        s.trash(id, now_ms());
+        folder_of(s, id)
+    })?;
+    if let Some(path) = folder {
+        explorer::strips_changed(&path, None);
+    }
+    explorer::sync_async();
+    note_gone(app, id)
+}
+
+/// Closes the window of a note that has been closed or deleted.
+fn note_gone(app: &AppHandle, id: &str) -> AppResult<()> {
+    app.state::<AppState>().save_soon();
+    tell_list(app);
     if let Some(w) = app.get_webview_window(&note_label(id)) {
         w.destroy()?;
     }
-    state.flush_notes();
-    explorer::sync_async();
-    let _ = app.emit(NOTES_CHANGED, ());
     Ok(())
+}
+
+/// The folder of a folder note (None for a desktop note).
+pub fn folder_of(store: &NoteStore, id: &str) -> Option<String> {
+    store
+        .get(id)
+        .filter(|n| n.kind == NoteKind::Folder)
+        .map(|n| n.path.clone())
 }
 
 /// Percent-encodes text for a URL query value.

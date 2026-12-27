@@ -3,9 +3,10 @@
 
 use crate::backup;
 use crate::error::{AppError, AppResult};
-use crate::notes::now_ms;
+use crate::notes;
 use crate::state::AppState;
 use serde::Serialize;
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Event sent to every window after a backup ran or its settings changed.
@@ -57,35 +58,40 @@ fn stamp() -> String {
     }
     #[cfg(not(windows))]
     {
-        backup::stamp_utc(now_ms())
+        backup::stamp_utc(notes::now_ms())
     }
 }
 
 /// Makes one backup now (skipped quietly when nothing changed since the last one).
 pub fn run_now(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
-    // One backup at a time.
-    let mut status = state
-        .backup
+    // One backup at a time. The status is locked only to change it, so a window that asks for
+    // it never waits for the disk.
+    let _one = state
+        .backup_running
         .lock()
         .map_err(|_| AppError::Other("A backup is already running.".into()))?;
     state.flush_notes();
+    // Changes made from here on belong to the next backup.
+    state.backup_pending.store(false, Ordering::Release);
     let dir = backup::effective_dir(&state.settings().backup_path);
     let result = state
-        .read_notes(|s| s.to_bytes())
-        .and_then(|b| b)
+        .book
+        .copy()
+        .and_then(|n| notes::to_bytes(&n))
         .and_then(|bytes| backup::write(&dir, &bytes, &stamp()));
-    match &result {
-        Ok(_) => {
-            status.last = now_ms();
-            status.error.clear();
-            state
-                .backup_pending
-                .store(false, std::sync::atomic::Ordering::Release);
-        }
-        Err(e) => status.error = e.to_string(),
+    if result.is_err() {
+        state.backup_pending.store(true, Ordering::Release);
     }
-    drop(status);
+    if let Ok(mut status) = state.backup.lock() {
+        match &result {
+            Ok(_) => {
+                status.last = notes::now_ms();
+                status.error.clear();
+            }
+            Err(e) => status.error = e.to_string(),
+        }
+    }
     let _ = app.emit(BACKUP_CHANGED, ());
     result.map(|_| ())
 }
@@ -113,7 +119,7 @@ pub fn periodic(app: &AppHandle) {
     if app
         .state::<AppState>()
         .backup_pending
-        .load(std::sync::atomic::Ordering::Acquire)
+        .load(Ordering::Acquire)
     {
         auto(app);
     }

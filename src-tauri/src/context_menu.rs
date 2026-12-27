@@ -1,8 +1,13 @@
 //! "New Desk & Folder Note" entries on the desktop and folder-background right-click menus.
 //! Written under HKEY_CURRENT_USER only, so no administrator rights are needed.
 //! On Windows 11 these appear under "Show more options" (the classic menu).
+//!
+//! The Microsoft Store version cannot do it this way: Windows keeps the registry entries of a
+//! Store package to the package itself, so Explorer would never see them. Its manifest declares
+//! the command instead (msix/AppxManifest.xml), and a small component (shellext) carries it out.
 
 use crate::error::AppResult;
+use crate::package;
 use std::path::Path;
 
 /// The doubled ampersand shows as one in a Windows menu (a single one marks a shortcut key).
@@ -14,6 +19,18 @@ const LEGACY_KEYS: [&str; 2] = [
     r"Software\Classes\DesktopBackground\Shell\MemoryNotes",
     r"Software\Classes\Directory\Background\shell\MemoryNotes",
 ];
+
+/// Adds "New Desk & Folder Note" to the right-click menus, or takes it away.
+pub fn apply(enabled: bool) -> AppResult<()> {
+    if package::is_packaged() {
+        package::show_menu_command(enabled)?;
+        Ok(())
+    } else if enabled {
+        register(&package::launch_exe()?)
+    } else {
+        unregister()
+    }
+}
 
 /// One registry value: key path under HKCU, value name ("" = default) and text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +155,8 @@ mod imp {
     pub fn remove_legacy() {}
 }
 
-pub use imp::{register, remove_legacy, unregister};
+pub use imp::remove_legacy;
+use imp::{register, unregister};
 
 #[cfg(test)]
 mod tests {

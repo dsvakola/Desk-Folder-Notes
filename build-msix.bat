@@ -52,14 +52,29 @@ mkdir "msix\stage" || goto :fail
 copy /y "!EXE!" "msix\stage\%APP%.exe" >nul || goto :fail
 xcopy "msix\Assets" "msix\stage\Assets\" /e /i /q /y >nul || goto :fail
 
+rem The right-click command: a small DLL that Explorer asks for the menu entry. It is built from
+rem inside its own folder, because its settings (shellext\.cargo\config.toml) apply only there.
+pushd "shellext" || goto :fail
+cargo build --release --target-dir "target"
+if errorlevel 1 (
+  popd
+  goto :fail
+)
+popd
+copy /y "shellext\target\release\desk_folder_notes_menu.dll" "msix\stage\" >nul || goto :fail
+
 rem Write the manifest with this version (the Store needs four numbers; the last stays 0).
 if exist "msix\stage\AppxManifest.xml" del /f /q "msix\stage\AppxManifest.xml"
 set "MV=!VER!.0"
+rem Exclamation marks (in comments) survive only when each line is read with delayed expansion off.
+setlocal DisableDelayedExpansion
 for /f "usebackq delims=" %%L in ("msix\AppxManifest.xml") do (
   set "LINE=%%L"
-  set "LINE=!LINE:@VERSION@=%MV%!"
-  echo(!LINE!>>"msix\stage\AppxManifest.xml"
+  setlocal EnableDelayedExpansion
+  >>"msix\stage\AppxManifest.xml" echo(!LINE:@VERSION@=%MV%!
+  endlocal
 )
+endlocal
 
 rem The logos come in several sizes: MakePri builds the resource index (resources.pri) that
 rem lets Windows choose the right one.

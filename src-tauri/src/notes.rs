@@ -107,11 +107,27 @@ pub struct NoteSummary {
     pub deleted: u64,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct NotesFile {
-    version: u32,
     notes: Vec<Note>,
+}
+
+/// The same file on its way to disk.
+#[derive(Serialize)]
+struct NotesOut<'a> {
+    version: u32,
+    notes: &'a [Note],
+}
+
+/// The notes as the JSON bytes written to notes.json and to backups.
+pub fn to_bytes(notes: &[Note]) -> AppResult<Vec<u8>> {
+    Ok(serde_json::to_vec_pretty(&NotesOut { version: 1, notes })?)
+}
+
+/// Writes notes.json in `dir`.
+pub fn save(dir: &Path, notes: &[Note]) -> AppResult<()> {
+    write_atomic(&dir.join(FILE_NAME), &to_bytes(notes)?)
 }
 
 pub fn now_ms() -> u64 {
@@ -149,19 +165,6 @@ impl NoteStore {
         v.get("notes")?.as_array()?;
         let f: NotesFile = serde_json::from_value(v).ok()?;
         Some(Self { notes: f.notes })
-    }
-
-    /// The notes as the JSON bytes written to notes.json and to backups.
-    pub fn to_bytes(&self) -> AppResult<Vec<u8>> {
-        let file = NotesFile {
-            version: 1,
-            notes: self.notes.clone(),
-        };
-        Ok(serde_json::to_vec_pretty(&file)?)
-    }
-
-    pub fn save(&self, dir: &Path) -> AppResult<()> {
-        write_atomic(&dir.join(FILE_NAME), &self.to_bytes()?)
     }
 
     pub fn get(&self, id: &str) -> Option<&Note> {
@@ -365,7 +368,7 @@ mod tests {
         n.x = -1200;
         n.placed = true;
         s.notes.push(n.clone());
-        s.save(dir.path()).unwrap();
+        save(dir.path(), &s.notes).unwrap();
         let loaded = NoteStore::load(dir.path());
         assert_eq!(loaded.notes, vec![n]);
         assert!(!dir.path().join("notes.tmp").exists());
