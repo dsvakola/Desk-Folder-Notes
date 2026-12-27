@@ -21,10 +21,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetSystemMetrics,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, SetForegroundWindow, WM_NULL, WindowFromPoint,
+    EnumWindows, GA_ROOT, GUITHREADINFO, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsChild, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetForegroundWindow, WM_NULL,
+    WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -164,8 +165,14 @@ pub fn count(pid: u32) -> usize {
         .count()
 }
 
+pub fn panes(pid: u32) -> Vec<Win> {
+    let mut list = visible(Some(pid));
+    list.retain(|w| w.title == PANE);
+    list
+}
+
 pub fn pane(pid: u32) -> Option<Win> {
-    visible(Some(pid)).into_iter().find(|w| w.title == PANE)
+    panes(pid).into_iter().next()
 }
 
 pub fn notes(pid: u32) -> Vec<Win> {
@@ -183,6 +190,24 @@ pub fn front() -> isize {
 pub fn front_is(pid: u32) -> bool {
     let h = front();
     h != 0 && pid_of(h) == pid
+}
+
+/// The page of the front window, one of process `pid`, has the keyboard: that is, the window
+/// that the browser has inside it.
+pub fn page_ready(pid: u32) -> bool {
+    let h = front();
+    if h == 0 || pid_of(h) != pid {
+        return false;
+    }
+    let mut gi = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: only reads; the structure has its size set.
+    unsafe {
+        let _ = GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut gi);
+        IsChild(hwnd(h), gi.hwndFocus).as_bool() && pid_of(gi.hwndFocus.0 as isize) != pid
+    }
 }
 
 /// Waits until `f` gives something; also says how long that took.

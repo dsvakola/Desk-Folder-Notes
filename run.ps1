@@ -7,11 +7,12 @@
 #   run.ps1 -Step test     cargo test of the new version
 #   run.ps1 -Step old      measure the old version (about 3 minutes, uses the screen)
 #   run.ps1 -Step new      check the new version (about 5 minutes, uses the screen; -Short: 3)
+#   run.ps1 -Step hands    typing at once and right-clicks at all moments (2 minutes, uses the screen)
 #   run.ps1 -Step menu     the right-click entry of the Store version, as a test package
 #   run.ps1 -Step clean    remove everything again
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('build', 'test', 'old', 'new', 'menu', 'clean')]
+  [ValidateSet('build', 'test', 'old', 'new', 'hands', 'menu', 'clean')]
   [string]$Step,
   [string]$Root = (Join-Path $env:TEMP 'dfn-check'),
   [string]$Out = '',
@@ -132,6 +133,14 @@ switch ($Step) {
     $more = @()
     if ($Short -or $Step -eq 'old') { $more = @('short') }
     & $checker run $Step (Join-Path $Root "$Step.exe") "$id$Step" $Root $Out @more
+    $code = $LASTEXITCODE
+    Compare-Entries $before
+    Write-Output "exit code $code"
+  }
+
+  'hands' {
+    $before = @(Get-Entries)
+    & $checker run hands (Join-Path $Root 'new.exe') "${id}new" $Root $Out hands
     $code = $LASTEXITCODE
     Compare-Entries $before
     Write-Output "exit code $code"

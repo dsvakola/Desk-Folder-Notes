@@ -2,11 +2,12 @@
 //! right-click menus, and measures how long everything takes. It works on its own test folders
 //! and with its own copy of the program (another identifier), never with the user's notes.
 //!
-//!   dfn-check run  <name> <exe> <identifier> <root> <out> [short]
+//!   dfn-check run  <name> <exe> <identifier> <root> <out> [short|hands]
 //!   dfn-check menu <exe folder> <data folder> <root> <out>
 //!   dfn-check outside <command> <file>
 //!   dfn-check unmake <notes.json> <id>
 
+mod events;
 mod front;
 mod load;
 mod notice;
@@ -366,6 +367,7 @@ impl Popup {
 
 struct Check {
     r: Report,
+    events: Option<events::Recorder>,
     exe: PathBuf,
     root: PathBuf,
     data: PathBuf,
@@ -389,6 +391,8 @@ impl Check {
         let child = Command::new(&self.exe).arg("--autostart").spawn()?;
         self.pid = child.id();
         self.child = Some(child);
+        self.events = None;
+        self.events = Some(events::Recorder::start(self.pid));
         let (mut notes, mut took, mut last) = (None, Vec::new(), 0);
         while t0.elapsed() < ms(7000) {
             if notes.is_none() && win::notes(self.pid).len() >= 2 {
@@ -715,6 +719,188 @@ impl Check {
         ));
     }
 
+    /// What Windows did around a moment, for the report.
+    fn tell_events(&mut self, at: Instant) {
+        for line in events::around(at, ms(3000)).iter().take(150) {
+            self.r.say(line);
+        }
+    }
+
+    /// New notes, typed into as soon as their page has the keyboard: no letter may be lost.
+    fn first_letters(&mut self) -> Fallible<()> {
+        for name in ["Five", "Six", "Seven", "Eight"] {
+            self.r.calm();
+            if self.open_plain(name)?.is_none() {
+                self.r.check("a folder window opens", false, name);
+                continue;
+            }
+            let f = folder(&self.root, name);
+            self.first_letter(&format!("new note in {name}"), Some(&f))?;
+            self.close();
+        }
+        for n in 1..=4 {
+            self.r.calm();
+            win::to_front(desktop_window());
+            nap(300);
+            self.first_letter(&format!("new desktop note {n}"), None)?;
+        }
+        Ok(())
+    }
+
+    fn first_letter(&mut self, what: &str, f: Option<&Path>) -> Fallible<()> {
+        events::forget();
+        let place = f.map_or("--desktop".into(), |f| format!("\"{}\"", f.display()));
+        self.shell
+            .start(&self.exe, &format!("--new-note {place}"))?;
+        let front = win::wait(ms(8000), || win::front_is(self.pid).then_some(()));
+        let page = win::wait(ms(3000), || win::page_ready(self.pid).then_some(()));
+        let at = Instant::now();
+        events::note("--- typing starts".into());
+        win::mark_own();
+        let text = format!("{what} {LETTERS}");
+        let typed = win::type_text(self.pid, &text, ms(15));
+        events::note("--- all is typed".into());
+        let done = wait_saved(&self.data, f, &text);
+        let good = typed == text.len() && done.is_some();
+        self.r.check(
+            &format!("{what}: what is typed at once arrives completely"),
+            good,
+            &format!(
+                "in front after {}, its page has the keyboard {} later{}",
+                show(front.map(|x| x.1)),
+                show(page.map(|x| x.1)),
+                if good {
+                    String::new()
+                } else {
+                    format!(
+                        ", typed {typed} of {}, saved {:?}",
+                        text.len(),
+                        saved(&self.data, f)
+                    )
+                }
+            ),
+        );
+        if !good {
+            self.tell_events(at);
+        }
+        Ok(())
+    }
+
+    /// Right-clicks at all moments: the menu must open every time, light up under the mouse, and
+    /// go when somebody clicks beside it.
+    fn right_clicks(&mut self) -> Fallible<()> {
+        let names = ["One", "Two", "Three", "Four"];
+        self.open(names[0])?;
+        for (n, pause) in [1200, 300, 150, 600, 80, 2500, 400, 900].iter().enumerate() {
+            nap(*pause);
+            if let Some(p) = win::pane(self.pid) {
+                self.one_right_click(&format!("right-click {} in a note", n + 1), &p);
+            }
+        }
+        // One window after another: some of these come just when the program builds the pane
+        // that it keeps ready for the next one.
+        for (n, after) in [2300, 2450, 2600, 2750, 2900, 3100].iter().enumerate() {
+            let before: HashSet<isize> = win::panes(self.pid).iter().map(|w| w.h).collect();
+            Command::new("explorer.exe")
+                .arg(folder(&self.root, names[(n + 1) % names.len()]))
+                .spawn()?;
+            let new = win::wait(ms(8000), || {
+                win::panes(self.pid)
+                    .into_iter()
+                    .find(|w| !before.contains(&w.h))
+            });
+            let Some((p, _)) = new else {
+                self.r.check("one more window gets its note", false, "");
+                continue;
+            };
+            nap(*after);
+            let what = format!("right-click {after} ms after the note came");
+            self.one_right_click(&what, &p);
+            nap(700);
+        }
+        self.close();
+        win::to_front(desktop_window());
+        nap(500);
+        for (n, w) in win::notes(self.pid).iter().take(4).enumerate() {
+            self.one_right_click(&format!("right-click in desktop note {}", n + 1), w);
+            nap(300);
+        }
+        Ok(())
+    }
+
+    fn one_right_click(&mut self, what: &str, w: &Win) {
+        self.r.calm();
+        let a = win::area_of(w.h);
+        let down = if w.title == win::PANE {
+            self.px(26.0)
+        } else {
+            self.px(70.0)
+        };
+        let (x, y) = (a.x + a.w / 2, a.y + down.min(a.h / 2));
+        win::move_to(x, y);
+        nap(60);
+        if win::at(x, y).1 != w.h {
+            self.r
+                .say(format!("   {what}: covered by something, left out"));
+            return;
+        }
+        events::forget();
+        let t0 = Instant::now();
+        win::right_click();
+        let Some((menu, t)) = win::wait(ms(3000), || Popup::of(self.pid)) else {
+            self.r.check(&format!("{what}: the menu opens"), false, "");
+            self.r.say(format!(
+                "   the note's window answers within {}",
+                show(win::answer_time(w.h))
+            ));
+            self.tell_events(t0);
+            self.r.picture(a.grown(300), "no-menu");
+            let t1 = Instant::now();
+            win::right_click();
+            let again = win::wait(ms(3000), || Popup::of(self.pid));
+            self.r.say(format!(
+                "   the next right-click: menu after {}",
+                show(again.map(|m| m.1))
+            ));
+            self.tell_events(t1);
+            win::key(VK_ESCAPE);
+            nap(500);
+            return;
+        };
+        nap(120);
+        let lit = menu.items().first().and_then(|(i, _, e)| {
+            win::move_to(e.x + e.w / 2, e.y + e.h / 2);
+            win::wait(ms(1500), || menu.lit(*i).then_some(()))
+        });
+        // A click on the note, beside the menu.
+        let m = win::area_of(menu.window);
+        let beside = [a.x + 24, a.x + a.w - 24]
+            .into_iter()
+            .find(|x| *x < m.x || *x > m.x + m.w);
+        if let Some(x) = beside {
+            win::move_to(x, y);
+            nap(40);
+            win::left_click();
+        } else {
+            win::key(VK_ESCAPE);
+        }
+        let gone = win::wait(ms(3000), || Popup::of(self.pid).is_none().then_some(()));
+        let good = lit.is_some() && gone.is_some();
+        self.r.check(
+            what,
+            good,
+            &format!(
+                "menu after {}, lights up after {}, gone after {}",
+                show(Some(t)),
+                show(lit.map(|l| l.1)),
+                show(gone.map(|g| g.1))
+            ),
+        );
+        if !good {
+            self.tell_events(t0);
+        }
+    }
+
     /// The right-click menu of a note in the pane: every entry must light up under the mouse,
     /// and "New note below" must work.
     fn pane_menu(&mut self, what: &str, name: &str) {
@@ -734,9 +920,12 @@ impl Check {
                 .check(&format!("{what}: the mouse reaches the note"), false, "");
             return;
         }
+        events::forget();
+        let t0 = Instant::now();
         win::right_click();
         let Some((menu, t)) = win::wait(ms(8000), || Popup::of(self.pid)) else {
             self.r.check(&format!("{what}: the menu opens"), false, "");
+            self.tell_events(t0);
             return;
         };
         self.r
@@ -953,6 +1142,13 @@ impl Check {
         }
     }
 
+    /// Only typing and right-clicking, at all moments.
+    fn hands(&mut self) {
+        self.part("start 1", |c| c.start("start 1"));
+        self.part("first letters", Self::first_letters);
+        self.part("right-clicks", Self::right_clicks);
+    }
+
     fn all(&mut self, short: bool) {
         self.part("start 1", |c| c.start("start 1"));
         for (n, w) in win::notes(self.pid).iter().enumerate() {
@@ -1035,7 +1231,7 @@ fn run(a: &[String]) -> Fallible<bool> {
     let [name, exe, id, root, out] = a.get(..5).ok_or("too few arguments")? else {
         return Err("too few arguments".into());
     };
-    let short = a.get(5).is_some_and(|s| s == "short");
+    let mode = a.get(5).map_or("", String::as_str);
     let (exe, root) = (PathBuf::from(exe), long_name(root)?);
     if !id.ends_with(".check-new") && !id.ends_with(".check-old") {
         return Err("only a test identifier may be used".into());
@@ -1053,9 +1249,14 @@ fn run(a: &[String]) -> Fallible<bool> {
     ));
     wait_for_quiet(&mut r)?;
     let shell = shell::Shell::new()?;
-    let _notice = notice::Notice::show(
-        "Desk & Folder Notes is being tested on this PC. Please leave the mouse and the keyboard alone for about 5 minutes. This message goes away when it is finished.",
-    );
+    let minutes = match mode {
+        "hands" => 2,
+        "short" => 3,
+        _ => 5,
+    };
+    let _notice = notice::Notice::show(&format!(
+        "Desk & Folder Notes is being tested on this PC. Please leave the mouse and the keyboard alone for about {minutes} minutes. This message goes away when it is finished.",
+    ));
     nap(4000);
     let before = win::front();
     win::mark_own();
@@ -1063,6 +1264,7 @@ fn run(a: &[String]) -> Fallible<bool> {
     nap(900);
     let mut c = Check {
         r,
+        events: None,
         exe,
         root,
         data,
@@ -1071,7 +1273,11 @@ fn run(a: &[String]) -> Fallible<bool> {
         pid: 0,
         scale: f64::from(dpi) / 96.0,
     };
-    c.all(short);
+    if mode == "hands" {
+        c.hands();
+    } else {
+        c.all(mode == "short");
+    }
     c.shell.close_tests();
     c.quit();
     let _ = c.shell.clear_desktop(false);
