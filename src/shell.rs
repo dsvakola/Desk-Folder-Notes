@@ -121,6 +121,15 @@ impl Shell {
 
     /// Starts a program from inside Explorer, as a click in its right-click menu does.
     pub fn start(&self, exe: &Path, args: &str) -> Result<()> {
+        self.execute(exe, args, 1)
+    }
+
+    /// The same without a window.
+    pub fn start_hidden(&self, exe: &Path, args: &str) -> Result<()> {
+        self.execute(exe, args, 0)
+    }
+
+    fn execute(&self, exe: &Path, args: &str, show: i32) -> Result<()> {
         // SAFETY: COM call on this thread.
         unsafe {
             self.explorer()?.cast::<IShellDispatch2>()?.ShellExecute(
@@ -128,7 +137,7 @@ impl Shell {
                 &VARIANT::from(args),
                 &VARIANT::default(),
                 &VARIANT::from("open"),
-                &VARIANT::from(1i32),
+                &VARIANT::from(show),
             )
         }
     }

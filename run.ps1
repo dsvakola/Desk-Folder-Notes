@@ -5,8 +5,8 @@
 #
 #   run.ps1 -Step build    get the source and build the test copies (new and old version)
 #   run.ps1 -Step test     cargo test of the new version
-#   run.ps1 -Step old      measure the old version (about 2 minutes, uses the screen)
-#   run.ps1 -Step new      check the new version (about 4 minutes, uses the screen)
+#   run.ps1 -Step old      measure the old version (about 4 minutes, uses the screen)
+#   run.ps1 -Step new      check the new version (about 6 minutes, uses the screen)
 #   run.ps1 -Step menu     the right-click entry of the Store version, as a test package
 #   run.ps1 -Step clean    remove everything again
 param(
@@ -50,10 +50,15 @@ function Wait-Logged($Job) {
 }
 
 # What the test must leave as it is: the menu and start-up entries of the installed program.
+# Explorer reads them out: a program started from inside a Store program sees a private copy.
 function Get-Entries {
-  foreach ($k in 'HKCU\Software\Classes\Directory\Background\shell', 'HKCU\Software\Classes\DesktopBackground\Shell', 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run') {
-    cmd /c "reg query $k /s 2>nul"
+  $file = Join-Path $Root 'entries.txt'
+  $ask = foreach ($k in 'HKCU\Software\Classes\Directory\Background\shell', 'HKCU\Software\Classes\DesktopBackground\Shell', 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run') {
+    "reg query $k /s"
   }
+  & $checker outside ($ask -join ' & ') $file
+  if ($LASTEXITCODE -ne 0) { throw 'Explorer did not read out the registry entries' }
+  Get-Content -LiteralPath $file
   Get-ScheduledTask | Where-Object { $_.TaskName -like '*Notes*' } | ForEach-Object {
     "$($_.TaskPath)$($_.TaskName) | $($_.Actions.Execute) | $($_.Actions.Arguments) | $($_.Settings.Enabled)"
   }
@@ -153,6 +158,8 @@ switch ($Step) {
     Edit-Text (Join-Path $new 'src-tauri\src\package.rs') @(
       'RELEASE_ID: &str = "com.vidyasagaracademy.desk-folder-notes"', "RELEASE_ID: &str = `"${id}new`"",
       'EXE_NAME: &str = "DeskFolderNotes.exe"', 'EXE_NAME: &str = "DeskFolderNotesCheck.exe"')
+    # Its entry has another name than the installed program's, which can be in the same menu.
+    Edit-Text (Join-Path $new 'shellext\src\lib.rs') @('w!("New Desk && Folder Note")', 'w!("New Check Note")')
     Edit-Text (Join-Path $new 'msix\AppxManifest.xml') @(
       'Name="VidyasagarAcademy.DeskFolderNotes"', "Name=`"$testPackage`"",
       'Alias="DeskFolderNotes.exe"', 'Alias="DeskFolderNotesCheck.exe"')
@@ -162,7 +169,7 @@ switch ($Step) {
     [IO.File]::WriteAllText((Join-Path $new 'build-msix-check.bat'), $bat, $utf8)
     New-Item -ItemType Directory -Force (Join-Path $new 'src-tauri\target\release') | Out-Null
     Copy-Item -Force (Join-Path $Root 'new.exe') (Join-Path $new 'src-tauri\target\release\DeskFolderNotes.exe')
-    $j = Start-Logged 'build-msix' $new 'call build-msix-check.bat < nul'
+    $j = Start-Logged 'build-msix' $new 'call .\build-msix-check.bat < nul'
     Wait-Logged $j
     Get-Content -LiteralPath $j.Log | Select-String 'PACKING|Done|warning|error' | ForEach-Object { $_.Line }
     $stage = Join-Path $new 'msix\stage'

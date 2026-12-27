@@ -393,8 +393,8 @@ pub fn to_front(h: isize) -> bool {
 
 // ---- pictures --------------------------------------------------------------------------------------
 
-/// Saves a part of the screen as a PNG file.
-pub fn capture(a: Area, file: &Path) -> Result<(), Box<dyn std::error::Error>> {
+/// A part of the screen, four bytes for every point.
+pub fn pixels(a: Area) -> windows::core::Result<Vec<u8>> {
     let (w, h) = (a.w.max(1), a.h.max(1));
     let mut px = vec![0u8; (w * h * 4) as usize];
     // SAFETY: GDI objects are made, used and freed here.
@@ -441,6 +441,21 @@ pub fn capture(a: Area, file: &Path) -> Result<(), Box<dyn std::error::Error>> {
         ReleaseDC(None, screen);
         ok?;
     }
+    Ok(px)
+}
+
+/// How much two pictures of the same size differ, from 0 to 1.
+pub fn difference(a: &[u8], b: &[u8]) -> f64 {
+    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+    let far = |x: &[u8; 4], y: &[u8; 4]| (0..3).any(|i| x[i].abs_diff(y[i]) > 24);
+    let n = a.iter().zip(b).filter(|(x, y)| far(x, y)).count();
+    n as f64 / a.len().max(1) as f64
+}
+
+/// Saves a part of the screen as a PNG file.
+pub fn capture(a: Area, file: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let (w, h) = (a.w.max(1), a.h.max(1));
+    let px = pixels(a)?;
     let rgb: Vec<u8> = px
         .as_chunks::<4>()
         .0

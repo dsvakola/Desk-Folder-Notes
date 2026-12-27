@@ -4,7 +4,9 @@
 //!
 //!   dfn-check run  <name> <exe> <identifier> <root> <out> [short]
 //!   dfn-check menu <exe folder> <data folder> <root> <out>
+//!   dfn-check outside <command> <file>
 
+mod front;
 mod load;
 mod notice;
 mod shell;
@@ -15,6 +17,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use win::Win;
 use windows::Win32::Foundation::{CloseHandle, FILETIME, LPARAM, RECT, WPARAM};
@@ -35,7 +38,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PWSTR;
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
-const ENTRY: &str = "New Desk & Folder Note";
+/// The entry of the test package. It is not called like the real one: the installed program may
+/// have its entry in the same menu, and must not be used by this check.
+const ENTRY: &str = "New Check Note";
+/// How far below its top edge a desktop note can be dragged by its bar.
+const BAR: f64 = 24.0;
 const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 const fn ms(n: u64) -> Duration {
@@ -161,8 +168,12 @@ fn prepare(root: &Path, data: &Path) -> Fallible<()> {
     );
     for (i, name) in ["One", "Two", "Three", "Four"].iter().enumerate() {
         let f = folder(root, name);
-        let text = format!("What folder {name} is for");
-        add(&format!("f{i}a"), "folder", &f, &text, 1, 0);
+        // Every folder looks different: the notes of another one would be noticed.
+        let items: Vec<String> = (0..4 + 6 * i)
+            .map(|n| format!("{name} {}", n * (i + 3)))
+            .collect();
+        let text = format!("What folder {name} is for: {}", items.join(", "));
+        add(&format!("f{i}a"), "folder", &f, &text, 1 + i as u8, 0);
         add(
             &format!("f{i}b"),
             "folder",
@@ -218,6 +229,31 @@ fn wait_saved(data: &Path, folder: Option<&Path>, text: &str) -> Option<Duration
             .then_some(())
     })
     .map(|(_, t)| t)
+}
+
+/// Does something, and meanwhile asks Explorer until it says that a window shows `place`: also
+/// gives how long after `t0` that was.
+fn asking<T>(place: &Path, t0: Instant, f: impl FnOnce() -> T) -> (T, Option<Duration>) {
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let asker = s.spawn(|| {
+            // SAFETY: COM on this thread, for as long as it runs.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            let shell = shell::Shell::new().ok()?;
+            while !done.load(Ordering::Relaxed) {
+                if shell.showing(place).is_some() {
+                    return Some(t0.elapsed());
+                }
+                nap(10);
+            }
+            None
+        });
+        let v = f();
+        done.store(true, Ordering::Relaxed);
+        (v, asker.join().ok().flatten())
+    })
 }
 
 fn cpu_ms(pid: u32) -> f64 {
@@ -406,8 +442,9 @@ impl Check {
         self.r.picture(a, name);
     }
 
-    /// Opens a folder window; gives the times until the window and its pane were on screen.
-    fn open(&mut self, name: &str) -> Fallible<(Option<Duration>, Option<Duration>)> {
+    /// Opens a folder window; gives the times until the window was on screen, until Explorer said
+    /// which folder it shows, and until its pane was on screen.
+    fn open(&mut self, name: &str) -> Fallible<[Option<Duration>; 3]> {
         let is_folder = |w: &Win| w.class == "CabinetWClass";
         let before: HashSet<isize> = win::visible(None)
             .iter()
@@ -415,27 +452,46 @@ impl Check {
             .map(|w| w.h)
             .collect();
         let t0 = Instant::now();
-        Command::new("explorer.exe")
-            .arg(folder(&self.root, name))
-            .spawn()?;
-        let (mut window, mut pane) = (None, None);
-        while t0.elapsed() < ms(12_000) {
-            if window.is_none()
-                && win::visible(None)
-                    .iter()
-                    .any(|w| is_folder(w) && !before.contains(&w.h))
-            {
-                window = Some(t0.elapsed());
+        let place = folder(&self.root, name);
+        Command::new("explorer.exe").arg(&place).spawn()?;
+        let ((window, pane), told) = asking(&place, t0, || {
+            let (mut window, mut pane) = (None, None);
+            while t0.elapsed() < ms(12_000) {
+                if window.is_none()
+                    && win::visible(None)
+                        .iter()
+                        .any(|w| is_folder(w) && !before.contains(&w.h))
+                {
+                    window = Some(t0.elapsed());
+                }
+                if pane.is_none() && win::pane(self.pid).is_some() {
+                    pane = Some(t0.elapsed());
+                }
+                if window.is_some() && pane.is_some() {
+                    break;
+                }
+                nap(1);
             }
-            if pane.is_none() && win::pane(self.pid).is_some() {
-                pane = Some(t0.elapsed());
-            }
-            if window.is_some() && pane.is_some() {
-                break;
-            }
-            nap(1);
+            (window, pane)
+        });
+        Ok([window, told, pane])
+    }
+
+    /// The pane has just appeared: after how many ms does it look the way it stays?
+    fn drawn(&self) -> Option<u128> {
+        let area = win::pane(self.pid)?.area;
+        let t0 = Instant::now();
+        let mut seen = Vec::new();
+        while t0.elapsed() < ms(600) {
+            let at = t0.elapsed().as_millis();
+            seen.push((at, win::pixels(area).ok()?));
+            nap(4);
         }
-        Ok((window, pane))
+        let last = &seen.last()?.1;
+        let wrong = seen
+            .iter()
+            .rposition(|(_, p)| win::difference(p, last) > 0.01);
+        Some(wrong.map_or(0, |i| seen[i + 1].0))
     }
 
     /// Opens a folder without notes and brings its window to the front.
@@ -464,21 +520,28 @@ impl Check {
     fn open_many(&mut self, what: &str, times: usize, picture: bool) -> Fallible<()> {
         let names = ["One", "Two", "Three", "Four"];
         let (mut late, mut all, mut hidden) = (Vec::new(), true, Vec::new());
+        let (mut ours, mut drawn) = (Vec::new(), Vec::new());
         for i in 0..times {
             self.r.calm();
-            let (w, p) = self.open(names[i % names.len()])?;
+            let [w, t, p] = self.open(names[i % names.len()])?;
+            let d = self.drawn();
             self.r.say(format!(
-                "   {what}, folder {}: window after {}, note after {}",
+                "   {what}, folder {}: window after {}, Explorer names the folder after {}, note after {}, looks as it stays {} later",
                 names[i % names.len()],
                 show(w),
-                show(p)
+                show(t),
+                show(p),
+                d.map_or_else(|| "?".into(), |d| format!("{d} ms"))
             ));
+            drawn.extend(d);
+            if let (Some(t), Some(p)) = (t, p) {
+                ours.push(p.saturating_sub(t).as_millis());
+            }
             match (w, p) {
                 (Some(w), Some(p)) => late.push(p.saturating_sub(w).as_millis()),
                 (None, Some(_)) => {}
                 _ => all = false,
             }
-            nap(500);
             if picture
                 && i == 0
                 && let Some(p) = win::pane(self.pid)
@@ -504,6 +567,14 @@ impl Check {
             spread(late)
         ));
         self.r.say(format!(
+            "RESULT {what}, note after Explorer names the folder: {}",
+            spread(ours)
+        ));
+        self.r.say(format!(
+            "RESULT {what}, note looks as it stays, after it appears: {}",
+            spread(drawn)
+        ));
+        self.r.say(format!(
             "RESULT {what}, note gone after closing: {}",
             spread(hidden)
         ));
@@ -519,21 +590,40 @@ impl Check {
             return Ok(());
         };
         let (mut on, mut off, mut all) = (Vec::new(), Vec::new(), true);
+        let mut drawn = Vec::new();
+        let pid = self.pid;
         for i in 0..rounds {
             self.r.calm();
-            let to = folder(&self.root, ["One", "Two", "Three"][i % 3]);
-            self.shell.go(&f, &to)?;
-            match win::wait(ms(8000), || win::pane(self.pid)) {
-                Some((_, t)) => on.push(t.as_millis()),
-                None => all = false,
+            let mut line = format!("   {what}, round {}:", i + 1);
+            for (there, place) in [(true, ["One", "Two", "Three"][i % 3]), (false, "Six")] {
+                let to = folder(&self.root, place);
+                let t0 = Instant::now();
+                self.shell.go(&f, &to)?;
+                let went = t0.elapsed();
+                let (seen, told) = asking(&to, t0, || {
+                    win::wait(ms(8000), || {
+                        (win::pane(pid).is_some() == there).then(|| t0.elapsed())
+                    })
+                });
+                let at = seen.map(|(t, _)| t);
+                if there {
+                    drawn.extend(self.drawn());
+                }
+                line.push_str(&format!(
+                    " {place}: asked in {}, Explorer names it after {}, note {} after {};",
+                    show(Some(went)),
+                    show(told),
+                    if there { "there" } else { "gone" },
+                    show(at)
+                ));
+                match at {
+                    Some(t) if there => on.push(t.as_millis()),
+                    Some(t) => off.push(t.as_millis()),
+                    None => all = false,
+                }
+                nap(600);
             }
-            nap(700);
-            self.shell.go(&f, &folder(&self.root, "Six"))?;
-            match win::wait(ms(8000), || win::pane(self.pid).is_none().then_some(())) {
-                Some((_, t)) => off.push(t.as_millis()),
-                None => all = false,
-            }
-            nap(500);
+            self.r.say(line);
         }
         self.close();
         self.r.check(
@@ -543,6 +633,10 @@ impl Check {
         );
         self.r
             .say(format!("RESULT {what}, note on screen: {}", spread(on)));
+        self.r.say(format!(
+            "RESULT {what}, note looks as it stays, after it appears: {}",
+            spread(drawn)
+        ));
         self.r
             .say(format!("RESULT {what}, note gone again: {}", spread(off)));
         Ok(())
@@ -581,19 +675,21 @@ impl Check {
     /// Types while the note has the keyboard, watches how quickly its window answers, and
     /// compares what was saved.
     fn type_and_check(&mut self, what: &str, f: Option<&Path>, text: &str, every: u64) {
+        // The program itself may have made an empty mouse event to get to the front.
+        win::mark_own();
         let front = win::front();
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = AtomicBool::new(false);
         let (typed, answers) = std::thread::scope(|s| {
             let asker = s.spawn(|| {
                 let mut v = Vec::new();
-                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                while !stop.load(Ordering::Relaxed) {
                     v.push(win::answer_time(front).map_or(5000, |t| t.as_millis()));
                     nap(40);
                 }
                 v
             });
             let typed = win::type_text(self.pid, text, ms(every));
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            stop.store(true, Ordering::Relaxed);
             (typed, asker.join().unwrap_or_default())
         });
         let whole = typed == text.len();
@@ -731,7 +827,7 @@ impl Check {
         // One that nothing covers.
         let free = olds.iter().find(|w| {
             let (x, y) = (w.area.x + w.area.w / 2, w.area.y + w.area.h / 2);
-            win::at(x, y).1 == w.h && win::at(x, w.area.y + self.px(14.0)).1 == w.h
+            win::at(x, y).1 == w.h && win::at(x, w.area.y + self.px(BAR)).1 == w.h
         });
         let Some(w) = free.cloned() else {
             self.r
@@ -756,7 +852,7 @@ impl Check {
         self.picture_of(&w, "desktop-note-after-use");
 
         // Dragged by its bar.
-        let (x, y) = (w.area.x + w.area.w / 2, w.area.y + self.px(14.0));
+        let (x, y) = (w.area.x + w.area.w / 2, w.area.y + self.px(BAR));
         win::move_to(x, y);
         nap(60);
         win::left(true);
@@ -780,14 +876,68 @@ impl Check {
         Ok(())
     }
 
+    /// The program in front has stopped responding, and stays so for a while.
+    fn beside_a_stuck_program(&mut self) -> Fallible<()> {
+        let what = "stuck program in front, new note";
+        self.r.calm();
+        let f = folder(&self.root, "Eight");
+        if self.open_plain("Eight")?.is_none() {
+            return Err("the folder window did not open".into());
+        }
+        let stuck = front::Stuck::open(120, 160);
+        win::to_front(stuck.window());
+        nap(300);
+        stuck.block();
+        nap(300);
+        self.shell
+            .start(&self.exe, &format!("--new-note \"{}\"", f.display()))?;
+        let on = win::wait(ms(8000), || win::pane(self.pid));
+        let ready = win::wait(ms(4000), || win::front_is(self.pid).then_some(()));
+        self.r.say(format!(
+            "RESULT {what}: on screen after {}, has the keyboard after {} more",
+            show(on.map(|(_, t)| t)),
+            show(ready.as_ref().map(|(_, t)| *t))
+        ));
+        if ready.is_none()
+            && let Some(p) = win::pane(self.pid)
+        {
+            // It may stay behind the other program; then the user clicks it.
+            win::move_to(
+                p.area.x + p.area.w / 2,
+                p.area.y + self.px(26.0).min(p.area.h / 2),
+            );
+            nap(60);
+            win::left_click();
+            let t = win::wait(ms(4000), || win::front_is(self.pid).then_some(()));
+            self.r.say(format!(
+                "   after a click: has the keyboard after {}",
+                show(t.map(|(_, t)| t))
+            ));
+        }
+        let text = format!("beside a stuck program {LETTERS}");
+        self.type_and_check(what, Some(&f), &text, 30);
+        self.pane_menu("stuck program in front, right-click", "Eight");
+        drop(stuck);
+        nap(300);
+        self.close();
+        Ok(())
+    }
+
     fn at_rest(&mut self) -> Fallible<()> {
         self.open("One")?;
-        nap(2500);
-        let (a, t0) = (cpu_ms(self.pid), Instant::now());
-        nap(5000);
-        let used = (cpu_ms(self.pid) - a) / t0.elapsed().as_secs_f64();
+        nap(8000);
+        let used = |pid| {
+            let (a, t0) = (cpu_ms(pid), Instant::now());
+            nap(5000);
+            (cpu_ms(pid) - a) / t0.elapsed().as_secs_f64()
+        };
+        let rest = used(self.pid);
+        let churn = load::Churn::start(&folder(&self.root, "One"));
+        nap(1000);
+        let busy = used(self.pid);
+        drop(churn);
         self.r.say(format!(
-            "RESULT at rest with a folder open: {used:.1} ms processor time a second"
+            "RESULT with a folder open: {rest:.1} ms processor time a second, and {busy:.1} while files come and go in it"
         ));
         self.close();
         Ok(())
@@ -842,8 +992,18 @@ impl Check {
             c.close();
             Ok(())
         });
+        // A folder that a build is working in, open in Explorer.
+        let long = format!("written in a folder where files come and go {LETTERS} {LETTERS}");
+        self.part("folder of a build", |c| {
+            let _churn = load::Churn::start(&folder(&c.root, "Seven"));
+            c.new_in_folder("folder of a build, new note", "Seven", &long, 30)?;
+            c.pane_menu("folder of a build, right-click", "Seven");
+            c.close();
+            Ok(())
+        });
         drop(load);
         nap(1500);
+        self.part("a stuck program in front", Self::beside_a_stuck_program);
 
         if !short {
             for n in 2..=3 {
@@ -893,7 +1053,7 @@ fn run(a: &[String]) -> Fallible<bool> {
     wait_for_quiet(&mut r)?;
     let shell = shell::Shell::new()?;
     let _notice = notice::Notice::show(
-        "Desk & Folder Notes is being tested on this PC. Please leave the mouse and the keyboard alone for about 4 minutes. This message goes away when it is finished.",
+        "Desk & Folder Notes is being tested on this PC. Please leave the mouse and the keyboard alone for about 5 minutes. This message goes away when it is finished.",
     );
     nap(4000);
     let before = win::front();
@@ -942,9 +1102,19 @@ fn menu(a: &[String]) -> Fallible<bool> {
         ("drive", Some(PathBuf::from("C:\\"))),
         ("desktop", None),
     ] {
-        match shell::background_menu(place.as_deref()) {
+        let has = |list: &[String]| list.iter().any(|t| t.contains(ENTRY));
+        let mut list = shell::background_menu(place.as_deref());
+        for _ in 0..5 {
+            if list.as_ref().is_ok_and(|l| has(l)) {
+                break;
+            }
+            // Windows fetches the entries of packages in the background.
+            nap(400);
+            list = shell::background_menu(place.as_deref());
+        }
+        match list {
             Ok(list) => {
-                let there = list.iter().any(|t| t.replace("&&", "&").contains(ENTRY));
+                let there = has(&list);
                 r.check(
                     &format!("the shell's menu of a {what} has the entry"),
                     there,
@@ -1127,6 +1297,25 @@ fn choose(
     Ok(())
 }
 
+/// Has Explorer run a command, and writes what it says to a file. This program can have been
+/// started from inside a Store program; Windows then shows it that program's private copy of the
+/// registry. Explorer sees the real one.
+fn outside(a: &[String]) -> Fallible<bool> {
+    let [command, file] = a.get(..2).ok_or("too few arguments")? else {
+        return Err("too few arguments".into());
+    };
+    let done = format!("{file}.done");
+    let _ = fs::remove_file(&done);
+    let line = format!("/d /c \"({command}) > \"{file}\" 2>&1 & echo done > \"{done}\"\"");
+    shell::Shell::new()?.start_hidden(Path::new("cmd.exe"), &line)?;
+    let ran = win::wait(ms(20_000), || {
+        nap(30);
+        Path::new(&done).exists().then_some(())
+    });
+    let _ = fs::remove_file(&done);
+    Ok(ran.is_some())
+}
+
 fn main() {
     // SAFETY: plain calls at the start of the program.
     unsafe {
@@ -1138,7 +1327,8 @@ fn main() {
     let done = match args.first().map(String::as_str) {
         Some("run") => run(&args[1..]),
         Some("menu") => menu(&args[1..]),
-        _ => Err("use: run or menu".into()),
+        Some("outside") => outside(&args[1..]),
+        _ => Err("use: run, menu or outside".into()),
     };
     match done {
         Ok(true) => {}
