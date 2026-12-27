@@ -7,8 +7,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ListControlTypeId, UIA_NamePropertyId,
-    UIA_PaneControlTypeId,
+    CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
+    UIA_InvokePatternId, UIA_ListControlTypeId, UIA_NamePropertyId, UIA_PaneControlTypeId,
 };
 use windows::Win32::UI::Shell::{
     CMF_EXPLORE, CMF_NORMAL, CSIDL_DESKTOP, IContextMenu, IShellBrowser, IShellDispatch,
@@ -216,6 +216,22 @@ pub fn empty_place(p: (i32, i32)) -> bool {
             .and_then(|e| e.CurrentControlType())
             .is_ok_and(|t| t == UIA_ListControlTypeId || t == UIA_PaneControlTypeId)
     }
+}
+
+/// Presses the button with this name in a window. False when there is none.
+pub fn press(window: isize, name: &str) -> bool {
+    let press = || -> Result<()> {
+        // SAFETY: UI Automation calls on this thread.
+        unsafe {
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let wanted = uia.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(name))?;
+            uia.ElementFromHandle(crate::win::hwnd(window))?
+                .FindFirst(TreeScope_Descendants, &wanted)?
+                .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?
+                .Invoke()
+        }
+    };
+    press().is_ok()
 }
 
 /// Where a named entry is on screen, inside one of these windows.

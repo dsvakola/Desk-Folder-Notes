@@ -5,6 +5,7 @@
 //!   dfn-check run  <name> <exe> <identifier> <root> <out> [short]
 //!   dfn-check menu <exe folder> <data folder> <root> <out>
 //!   dfn-check outside <command> <file>
+//!   dfn-check unmake <notes.json> <id>
 
 mod front;
 mod load;
@@ -1297,6 +1298,73 @@ fn choose(
     Ok(())
 }
 
+/// Removes a note that this check once made by mistake among the user's own notes: an empty
+/// desktop note, through its own bin button. Nothing is done unless everything fits: the note is
+/// still empty, and exactly one window of the program is where the note is.
+fn unmake(a: &[String]) -> Fallible<bool> {
+    let [file, id] = a.get(..2).ok_or("too few arguments")? else {
+        return Err("too few arguments".into());
+    };
+    let note = || -> Option<serde_json::Value> {
+        let all: serde_json::Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        let list = all["notes"].as_array()?;
+        list.iter().find(|n| n["id"] == id.as_str()).cloned()
+    };
+    let empty = |n: &serde_json::Value| {
+        let nothing = |key: &str| n[key].as_str().is_some_and(|t| t.trim().is_empty());
+        n["kind"] == "desktop" && n["deleted"] == 0 && n["open"] == true && nothing("text")
+    };
+    let n = note().ok_or("there is no such note")?;
+    if !empty(&n) {
+        return Err("the note is not open, not empty or deleted already: left alone".into());
+    }
+    let at = (n["x"].as_i64(), n["y"].as_i64());
+    let fits: Vec<Win> = win::visible(None)
+        .into_iter()
+        .filter(|w| w.title == win::NOTE)
+        .filter(|w| (Some(w.area.x.into()), Some(w.area.y.into())) == at)
+        .filter(|w| {
+            image_of(win::pid_of(w.h))
+                .to_lowercase()
+                .ends_with(r"\desk and folder notes\deskfoldernotes.exe")
+        })
+        .collect();
+    let [w] = fits.as_slice() else {
+        return Err(format!("{} windows are where the note is: left alone", fits.len()).into());
+    };
+    while win::idle() < 5.0 || win::locked() {
+        nap(300);
+    }
+    let before = win::front();
+    // Its buttons are there only while the note has the keyboard.
+    win::to_front(w.h);
+    let pressed = |name: &str| {
+        win::wait(ms(6000), || {
+            nap(60);
+            (win::front() == w.h && shell::press(w.h, name)).then_some(())
+        })
+        .is_some()
+    };
+    let gone = pressed("Menu")
+        && note().is_some_and(|n| empty(&n))
+        && pressed("Delete note")
+        && win::wait(ms(6000), || {
+            nap(60);
+            note().is_none_or(|n| n["deleted"] != 0).then_some(())
+        })
+        .is_some();
+    win::to_front(before);
+    println!(
+        "{}",
+        if gone {
+            "the empty note is gone"
+        } else {
+            "the note is still there"
+        }
+    );
+    Ok(gone)
+}
+
 /// Has Explorer run a command, and writes what it says to a file. This program can have been
 /// started from inside a Store program; Windows then shows it that program's private copy of the
 /// registry. Explorer sees the real one.
@@ -1328,7 +1396,8 @@ fn main() {
         Some("run") => run(&args[1..]),
         Some("menu") => menu(&args[1..]),
         Some("outside") => outside(&args[1..]),
-        _ => Err("use: run, menu or outside".into()),
+        Some("unmake") => unmake(&args[1..]),
+        _ => Err("use: run, menu, outside or unmake".into()),
     };
     match done {
         Ok(true) => {}
