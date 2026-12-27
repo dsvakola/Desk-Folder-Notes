@@ -5,8 +5,8 @@
 #
 #   run.ps1 -Step build    get the source and build the test copies (new and old version)
 #   run.ps1 -Step test     cargo test of the new version
-#   run.ps1 -Step old      measure the old version (about 4 minutes, uses the screen)
-#   run.ps1 -Step new      check the new version (about 6 minutes, uses the screen)
+#   run.ps1 -Step old      measure the old version (about 3 minutes, uses the screen)
+#   run.ps1 -Step new      check the new version (about 5 minutes, uses the screen; -Short: 3)
 #   run.ps1 -Step menu     the right-click entry of the Store version, as a test package
 #   run.ps1 -Step clean    remove everything again
 param(
@@ -14,7 +14,9 @@ param(
   [ValidateSet('build', 'test', 'old', 'new', 'menu', 'clean')]
   [string]$Step,
   [string]$Root = (Join-Path $env:TEMP 'dfn-check'),
-  [string]$Out = ''
+  [string]$Out = '',
+  # Fewer rounds and one start only: about 3 minutes.
+  [switch]$Short
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'https://github.com/dsvakola/Desk-Folder-Notes'
@@ -128,7 +130,7 @@ switch ($Step) {
   { $_ -in 'old', 'new' } {
     $before = @(Get-Entries)
     $more = @()
-    if ($Step -eq 'old') { $more = @('short') }
+    if ($Short -or $Step -eq 'old') { $more = @('short') }
     & $checker run $Step (Join-Path $Root "$Step.exe") "$id$Step" $Root $Out @more
     $code = $LASTEXITCODE
     Compare-Entries $before
